@@ -57,14 +57,14 @@ def make_population(seed, n=1200):
 
 # Scripted fraud cases: (minute, from, to, rupees). "CASH" means ATM withdrawal.
 SCENARIOS = {
-    "kyc": {"title": "Fake KYC call", "story": "Dadi ko 'KYC update' wala call aaya.",
+    "kyc": {"title": "Fake KYC call", "story": "An elderly woman got a fake 'KYC update' call.",
             "victim": "Kamla Devi", "amount": 50000, "events": [
                 (0, "V", "M1", 50000),
                 (2.5, "M1", "M2", 20000), (3, "M1", "M3", 18000), (3.5, "M1", "M4", 12000),
                 (7, "M2", "M5", 19000), (8, "M3", "M6", 17000),
                 (10, "M4", "CASH", 10000), (13, "M5", "M7", 18500),
                 (16, "M6", "CASH", 16500), (22, "M7", "CASH", 18000)]},
-    "arrest": {"title": "Digital arrest", "story": "Nakli 'police officer' ne video call par dhamkaya.",
+    "arrest": {"title": "Digital arrest", "story": "A fake 'police officer' threatened him on a video call.",
                "victim": "R. Sharma", "amount": 240000, "events": [
                    (0, "V", "M1", 240000),
                    (3, "M1", "M2", 120000), (4, "M1", "M3", 115000),
@@ -74,7 +74,7 @@ SCENARIOS = {
                    (17, "M6", "CASH", 40000), (19, "M7", "M9", 55000),
                    (24, "M8", "M10", 112000), (27, "M9", "CASH", 50000),
                    (31, "M10", "CASH", 100000)]},
-    "task": {"title": "Task / job scam", "story": "'Ghar baithe kamao' ke naam par paisa jama karaya.",
+    "task": {"title": "Task / job scam", "story": "Asked to deposit money for a 'work from home' job.",
              "victim": "Aman K.", "amount": 85000, "events": [
                  (0, "V", "M1", 85000),
                  (1.5, "M1", "M2", 45000), (2, "M1", "M3", 39000),

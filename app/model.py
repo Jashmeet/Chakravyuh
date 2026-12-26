@@ -50,13 +50,13 @@ def score(model, acc):
     risk = float(model.predict_proba([[f[k] for k in FEATURES]])[0][1])
     reasons = []  # plain-language signals seen in the account's history
     if f["quick_forward"] > .5:
-        reasons.append(f"{f['quick_forward']:.0%} paisa 15 min ke andar aage bheja")
+        reasons.append(f"{f['quick_forward']:.0%} of credits forwarded within 15 minutes")
     if f["age_days"] < 180:
-        reasons.append(f"Naya account: sirf {f['age_days']} din purana")
+        reasons.append(f"New account: only {f['age_days']} days old")
     if f["cash_share"] > .2:
-        reasons.append(f"{f['cash_share']:.0%} withdrawals ATM se cash")
+        reasons.append(f"{f['cash_share']:.0%} of withdrawals are ATM cash")
     if f["avg_in"] > 15000:
-        reasons.append(f"Bade credits: average ₹{f['avg_in']:,.0f}")
-    return {"risk": round(risk * 100), "reasons": reasons or ["Koi strong signal nahi"],
+        reasons.append(f"Large credits: average ₹{f['avg_in']:,.0f}")
+    return {"risk": round(risk * 100), "reasons": reasons or ["No strong signal"],
             "median_hold": round(min(f["median_hold"], 43200), 1),
             "cash_share": round(f["cash_share"], 2)}

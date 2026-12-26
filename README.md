@@ -1,5 +1,5 @@
 # 🌀 Chakravyuh
-**Paise ka chakravyuh todo.** Team CodeCraft · Dunesday, Track 2 (Arrakis Pulse: fraud detection)
+**Break the money maze.** Team CodeCraft · Dunesday, Track 2 (Arrakis Pulse: fraud detection)
 
 When a UPI scam happens, the money is quickly split across "mule" accounts and withdrawn.
 Chakravyuh shows that trail live, scores each account, suggests which one may move money next,
@@ -16,14 +16,30 @@ and lets an investigator freeze it in time.
 - **Complaint draft** for the victim, including the trail
 - Three scripted cases: fake KYC call, digital arrest, task scam
 
+## Live monitor (`/monitor`)
+- A simulated bank stream arrives every second; you can also push a payment yourself
+- Four patterns are checked on every transaction: rapid forwarding, many unknown senders,
+  new/dormant account with a large amount, and splitting
+- A Random Forest scores each hit; the alert appears instantly in a **simulated** regulator inbox
+- Daily report with graphs, per-alert money graph, analyst review, CSV and PDF export
+
+Real integration would have a bank's system call `POST /api/transactions` for each payment:
+```bash
+curl -X POST http://127.0.0.1:8000/api/transactions -H "Content-Type: application/json" \
+  -d '{"sender":"JUDGE","receiver":"TEST01","amount":50000,"new_account":true}'
+```
+In India, banks report suspicious transactions to FIU-IND; this project does not send anything to RBI or any authority.
+Data is stored in `chakravyuh.db` (SQLite). Delete it to start fresh. Free hosts may erase it on restart.
+The seven-day history shown on first run is simulated.
+
 ## Run it
 Needs Python 3.10 or newer.
 
 ```bash
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-uvicorn app.main:app --reload
+python -m pip install -r requirements.txt
+python -m uvicorn app.main:app --reload
 ```
 Open http://127.0.0.1:8000
 
@@ -67,10 +83,10 @@ RBI Innovation Hub's MuleHunter.AI works on mule-account detection, and other ha
 have explored money-trail graphs. Our focus is showing the race against time to both investigator and victim.
 
 ## 2-minute demo script
-1. "Dadi ko KYC call aaya, ₹50,000 gaye." Press **Fraud shuru karo** and let it run to the end.
+1. "An elderly woman got a KYC call and lost ₹50,000." Press **Start fraud** and let it run to the end.
 2. **Reset**, run again, click a red account and explain its score.
-3. Press **Poora jaal freeze** early: show the money saved.
-4. Show the race chart: "har minute ki keemat".
+3. Press **Freeze whole trail** early: show the money saved.
+4. Show the race chart: "every minute matters".
 5. Make the complaint draft.
 
 ## Future scope

@@ -10,7 +10,7 @@ async function load(keepTime) {
   if (!res.ok) throw new Error("API error " + res.status);
   data = await res.json();
   if (!keepTime) { drawRace(); layout(); }
-  $("metrics").textContent = `Model test (synthetic data): precision ${data.metrics.precision}, recall ${data.metrics.recall}. Asli bank data par abhi test nahi hua.`;
+  $("metrics").textContent = `Model test (synthetic data): precision ${data.metrics.precision}, recall ${data.metrics.recall}. Not yet tested on real bank data.`;
 }
 
 const node = id => data.nodes.find(n => n.id === id);
@@ -35,7 +35,7 @@ async function reset(id = caseId) {
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.id === caseId));
   const sc = cases.find(c => c.id === caseId);
   $("story").textContent = `${sc.story} ${sc.victim} · ${inr(sc.amount)}`;
-  $("play").textContent = "▶ Fraud shuru karo";
+  $("play").textContent = "▶ Start fraud";
   showDetail(); panels();
 }
 
@@ -43,7 +43,7 @@ async function freeze(ids) {
   if (busy) return;
   busy = true;
   const at = Math.round(t * 100) / 100;
-  ids.forEach(id => { if (!(id in freezes)) { freezes[id] = at; rings.push({ id, start: performance.now() }); feed(`❄ ${label(id)} freeze kiya`, "stop"); } });
+  ids.forEach(id => { if (!(id in freezes)) { freezes[id] = at; rings.push({ id, start: performance.now() }); feed(`❄ ${label(id)} frozen`, "stop"); } });
   ended = false; $("banner").className = "";
   await load(true);
   busy = false;
@@ -75,16 +75,16 @@ function panels() {
     const arrived = Math.max(...data.events.filter(e => e.to === n.id && e.t <= t && !e.blocked).map(e => e.t));
     return { n, amt, eta: Math.max(0, arrived + n.median_hold - t) };
   }).sort((a, z) => a.eta - z.eta || z.amt - a.amt).slice(0, 3);
-  const html = list.map(({ n, amt, eta }) => `<div class="row"><div><b>${n.name}</b> <span class="muted">${n.id}</span><br><span class="muted">${inr(amt)} · ${eta < .5 ? "kabhi bhi nikal sakta hai" : "~" + (eta > 60 ? "1 ghante+" : clock(eta) + " mein aage jayega")}${n.cash_share > .2 ? " · cash risk" : ""}</span></div><button class="freeze" data-freeze="${n.id}">❄</button></div>`).join("")
-    || `<p class="muted">${started() ? "Abhi kisi khule account mein paisa nahi." : "Fraud shuru hote hi yahan prediction aayega."}</p>`;
+  const html = list.map(({ n, amt, eta }) => `<div class="row"><div><b>${n.name}</b> <span class="muted">${n.id}</span><br><span class="muted">${inr(amt)} · ${eta < .5 ? "may move any moment" : "~" + (eta > 60 ? "1 hour+" : clock(eta) + " until it moves")}${n.cash_share > .2 ? " · cash risk" : ""}</span></div><button class="freeze" data-freeze="${n.id}">❄</button></div>`).join("")
+    || `<p class="muted">${started() ? "No money in any open account." : "Predictions appear once the fraud starts."}</p>`;
   if ($("predict").dataset.html !== html) { $("predict").innerHTML = html; $("predict").dataset.html = html; }
 }
 
 function showDetail() {
   const n = selected && node(selected);
-  if (!n || n.type !== "account") { $("detail").innerHTML = `<p class="muted">Graph mein kisi account par click karo.</p>`; return; }
+  if (!n || n.type !== "account") { $("detail").innerHTML = `<p class="muted">Click any account in the graph.</p>`; return; }
   const color = n.risk > 70 ? "var(--red)" : n.risk > 40 ? "var(--amber)" : "var(--green)";
-  $("detail").innerHTML = `<div class="row"><div><b>${n.name}</b><br><span class="muted">${n.id} · ${n.bank}</span></div><div class="big" style="color:${color}">${n.risk}<span class="muted">/100</span></div></div><ul>${n.reasons.map(r => `<li>${r}</li>`).join("")}</ul>${n.id in freezes ? "<b style='color:var(--cyan)'>❄ Frozen</b>" : `<button class="freeze" data-freeze="${n.id}" ${started() ? "" : "disabled"}>❄ Ise freeze karo</button>`}`;
+  $("detail").innerHTML = `<div class="row"><div><b>${n.name}</b><br><span class="muted">${n.id} · ${n.bank}</span></div><div class="big" style="color:${color}">${n.risk}<span class="muted">/100</span></div></div><ul>${n.reasons.map(r => `<li>${r}</li>`).join("")}</ul>${n.id in freezes ? "<b style='color:var(--cyan)'>❄ Frozen</b>" : `<button class="freeze" data-freeze="${n.id}" ${started() ? "" : "disabled"}>❄ Freeze this account</button>`}`;
 }
 
 // ---------- graph ----------
@@ -149,7 +149,7 @@ function tick(now) {
       const key = `${e.t}-${e.from}-${e.to}`;
       if (tick.done.has(key)) continue;
       tick.done.add(key);
-      feed(e.blocked ? `🛡 ${inr(e.amount)} roka: ${label(e.from)} → ${label(e.to)}` : `${inr(e.amount)}  ${label(e.from)} → ${label(e.to)}`, e.blocked ? "stop" : e.to === "CASH" ? "cash" : "");
+      feed(e.blocked ? `🛡 ${inr(e.amount)} blocked: ${label(e.from)} → ${label(e.to)}` : `${inr(e.amount)}  ${label(e.from)} → ${label(e.to)}`, e.blocked ? "stop" : e.to === "CASH" ? "cash" : "");
     }
     if (t >= data.end) finish();
     panels();
@@ -163,9 +163,9 @@ function finish() {
   playing = false; ended = true;
   const { saved, total } = data.outcome, el = $("banner");
   const acted = Object.keys(freezes).length > 0;
-  el.textContent = acted && saved ? `🛡 ${inr(saved)} bacha liye (${Math.round(saved / total * 100)}%)` : `💸 ${inr(total - saved)} cash nikal gaya. Reset karke jaldi freeze karo!`;
+  el.textContent = acted && saved ? `🛡 ${inr(saved)} saved (${Math.round(saved / total * 100)}%)` : `💸 ${inr(total - saved)} was cashed out. Reset and freeze faster!`;
   el.className = "show " + (acted && saved ? "good" : "bad");
-  $("play").textContent = "▶ Dobara chalao";
+  $("play").textContent = "▶ Run again";
 }
 
 function drawRace() {
@@ -177,7 +177,7 @@ function drawRace() {
 }
 
 // ---------- events ----------
-$("play").onclick = async () => { if (ended) await reset(); playing = !playing; $("play").textContent = playing ? "⏸ Pause" : "▶ Chalao"; panels(); showDetail(); };
+$("play").onclick = async () => { if (ended) await reset(); playing = !playing; $("play").textContent = playing ? "⏸ Pause" : "▶ Resume"; panels(); showDetail(); };
 $("reset").onclick = () => reset();
 $("freezeAll").onclick = () => freeze(data.nodes.filter(n => n.type === "account" && data.events.some(e => e.to === n.id && e.t <= t && !e.blocked)).map(n => n.id));
 document.addEventListener("pointerdown", e => { const b = e.target.closest("[data-freeze]"); if (b && !b.disabled) freeze([b.dataset.freeze]); });
@@ -189,18 +189,18 @@ cv.onclick = e => {
 $("report").onclick = () => {
   const trail = data.events.filter(e => e.t <= t && !e.blocked).map(e => `- T+${clock(e.t)}: ${inr(e.amount)}, ${label(e.from)} -> ${label(e.to)}`);
   const sc = cases.find(c => c.id === caseId);
-  $("draft").value = `Vishay: Online financial fraud ki shikayat (${sc.title})
+  $("draft").value = `Subject: Complaint of online financial fraud (${sc.title})
 
-Main, ${sc.victim}, batana chahta/chahti hoon ki mere saath ${inr(sc.amount)} ki thagi hui hai.
-Kya hua: ${sc.story}
+I, ${sc.victim}, have been defrauded of ${inr(sc.amount)}.
+What happened: ${sc.story}
 
 Money trail (SIMULATION):
-${trail.join("\n") || "- Abhi koi transaction nahi (pehle fraud chalao)"}
+${trail.join("\n") || "- No transactions yet (start the fraud first)"}
 
-Kripya sambandhit accounts par turant rok lagayein aur meri raqam wapas dilane mein madad karein.
+Please freeze the linked accounts immediately and help me recover my money.
 
 Transaction ID (UTR): ________
-Tareekh aur samay: ________
+Date and time: ________
 Mobile number: ________`;
   $("modal").showModal();
 };
@@ -214,4 +214,4 @@ let cases = [];
   $("cases").onclick = e => e.target.dataset.id && reset(e.target.dataset.id);
   await reset(cases[0].id);
   requestAnimationFrame(tick);
-})().catch(err => $("story").textContent = "Server se data nahi aaya: " + err.message);
+})().catch(err => $("story").textContent = "Could not load data: " + err.message);
