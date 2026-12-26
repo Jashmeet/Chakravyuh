@@ -16,7 +16,8 @@ and lets an investigator freeze it in time.
 - **Complaint draft** for the victim, including the trail
 - Three scripted cases: fake KYC call, digital arrest, task scam
 
-## Live monitor (`/monitor`)
+## Live monitor (home page)
+Left: every transaction live. Right: suspected ones; click to see why. The money-trail demo is at `/trail`.
 - A simulated bank stream arrives every second; you can also push a payment yourself
 - Four patterns are checked on every transaction: rapid forwarding, many unknown senders,
   new/dormant account with a large amount, and splitting
@@ -29,7 +30,7 @@ curl -X POST http://127.0.0.1:8000/api/transactions -H "Content-Type: applicatio
   -d '{"sender":"JUDGE","receiver":"TEST01","amount":50000,"new_account":true}'
 ```
 In India, banks report suspicious transactions to FIU-IND; this project does not send anything to RBI or any authority.
-Data is stored in `chakravyuh.db` (SQLite). Delete it to start fresh. Free hosts may erase it on restart.
+Data is stored in `chakravyuh_v2.db` (SQLite). Delete it to start fresh. Free hosts may erase it on restart.
 The seven-day history shown on first run is simulated.
 
 ## Run it

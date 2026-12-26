@@ -65,9 +65,16 @@ class Detector:
                     and sum(o[2] for o in outs5) >= .8 * total_in):
                 signals.append("SPLIT")
             if signals:
+                why = {
+                    "RAPID": f"Received ₹{got:,} and sent ₹{sent:,} ({min(sent * 100 // max(got, 1), 100)}%) onward within {max(int(ts - first_in), 1)} seconds.",
+                    "MANY_SENDERS": f"{len(strangers)} first-time senders paid this account within 10 minutes.",
+                    "NEW_DORMANT": (f"Account is only {p['age']} days old" if p["age"] < 30 else f"Account was inactive for {p['idle']} days")
+                                   + f", yet handled ₹{amount:,} in one payment.",
+                    "SPLIT": f"Incoming ₹{total_in:,} was split across {len({o[1] for o in outs5})} different accounts within 5 minutes.",
+                }
                 numbers = [amount, p["age"], p["idle"], len(strangers), got, sent,
                            len({o[1] for o in outs5})] + [int(s in signals) for s in SIGNALS]
-                hits.append((acc, signals, numbers))
+                hits.append((acc, signals, numbers, [why[s] for s in signals]))
         return hits
 
 
@@ -133,7 +140,7 @@ def _training_set(seed):
         events += [(t + d, a, b, m) for d, a, b, m in steps]
     X, y = [], []
     for e in sorted(events):
-        for acc, _, numbers in det.check(*e):
+        for acc, _, numbers, _ in det.check(*e):
             X.append(numbers)
             y.append(acc in world.mules)
     return X, y
@@ -149,8 +156,9 @@ class Monitor:
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS tx(id INTEGER PRIMARY KEY, ts REAL, day TEXT, src TEXT, dst TEXT, amount INT);
             CREATE TABLE IF NOT EXISTS alerts(id INTEGER PRIMARY KEY, tx INT, ts REAL, day TEXT, account TEXT,
-              src TEXT, dst TEXT, amount INT, signals TEXT, severity TEXT, score INT, truth INT, verdict TEXT);
+              src TEXT, dst TEXT, amount INT, signals TEXT, severity TEXT, score INT, truth INT, verdict TEXT, reasons TEXT);
             CREATE INDEX IF NOT EXISTS tx_ts ON tx(ts);
+            CREATE INDEX IF NOT EXISTS alerts_tx ON alerts(tx);
         """)
         self.world = World(int(time.time()))
         self.det = Detector(self.world.profiles)
@@ -166,7 +174,7 @@ class Monitor:
             start = midnight - back * DAY
             span = DAY - 100 if back else max(now - start - 700, 1)
             events = []
-            for _ in range(rng.randint(500, 900)):
+            for _ in range(int(rng.randint(500, 900) * min(span / DAY, 1))):
                 t = start + rng.random() * span
                 roll = rng.random()
                 steps = self.world.fraud() if roll < .012 else self.world.shop_rush() if roll < .015 else self.world.normal_tx()
@@ -181,13 +189,13 @@ class Monitor:
             cur = self.db.execute("INSERT INTO tx(ts,day,src,dst,amount) VALUES(?,?,?,?,?)",
                                   (ts, day_of(ts), src, dst, amount))
             raised = []
-            for acc, signals, numbers in self.det.check(ts, src, dst, amount):
+            for acc, signals, numbers, reasons in self.det.check(ts, src, dst, amount):
                 score = round(float(self.model.predict_proba([numbers])[0][1]) * 100)
                 severity = "HIGH" if len(signals) >= 2 or score >= 80 else "MEDIUM" if score >= 50 else "LOW"
                 a = self.db.execute(
-                    "INSERT INTO alerts(tx,ts,day,account,src,dst,amount,signals,severity,score,truth) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO alerts(tx,ts,day,account,src,dst,amount,signals,severity,score,truth,reasons) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                     (cur.lastrowid, ts, day_of(ts), acc, src, dst, amount, json.dumps(signals), severity, score,
-                     int(acc in self.world.mules)))
+                     int(acc in self.world.mules), json.dumps(reasons)))
                 raised.append(a.lastrowid)
             if commit:
                 self.db.commit()
@@ -227,6 +235,7 @@ class Monitor:
         for r in out:
             if "signals" in r:
                 r["signals"] = json.loads(r["signals"])
+                r["reasons"] = json.loads(r["reasons"])
         return out
 
     def report(self, day):

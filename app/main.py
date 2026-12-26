@@ -18,7 +18,7 @@ from .model import score, train
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 MODEL, METRICS = train()
-MONITOR = Monitor(os.getenv("CHAKRAVYUH_DB", "chakravyuh.db"))
+MONITOR = Monitor(os.getenv("CHAKRAVYUH_DB", "chakravyuh_v2.db"))
 
 
 @asynccontextmanager
@@ -64,8 +64,8 @@ def live():
     today = day_of(time.time())
     r = MONITOR.report(today)
     return {"stats": {k: r[k] for k in ("total", "flagged", "fraud", "false_alarms")},
-            "tx": MONITOR.rows("SELECT * FROM tx ORDER BY id DESC LIMIT 14"),
-            "alerts": MONITOR.rows("SELECT * FROM alerts ORDER BY id DESC LIMIT 30"), "signals": SIGNALS}
+            "tx": MONITOR.rows("SELECT *, EXISTS(SELECT 1 FROM alerts a WHERE a.tx=tx.id) AS flagged FROM tx ORDER BY ts DESC, id DESC LIMIT 60"),
+            "alerts": MONITOR.rows("SELECT * FROM alerts ORDER BY ts DESC, id DESC LIMIT 60"), "signals": SIGNALS}
 
 
 @app.get("/api/report")
@@ -139,6 +139,11 @@ def case(case_id: str, freeze: str = ""):
 
 @app.get("/")
 def index():
+    return FileResponse(STATIC / "monitor.html")
+
+
+@app.get("/trail")
+def trail_page():
     return FileResponse(STATIC / "index.html")
 
 

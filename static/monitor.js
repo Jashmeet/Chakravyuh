@@ -2,7 +2,7 @@ const $ = id => document.getElementById(id);
 const inr = n => "₹" + Math.round(n).toLocaleString("en-IN");
 const time = ts => new Date(ts * 1000).toLocaleTimeString("en-GB", { timeZone: "Asia/Kolkata" });
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-let names = {}, page = "live";
+let names = {}, page = "live", paused = false;
 
 // redraw only when content changed, so clicks are not lost
 function set(id, html) { if ($(id).dataset.h !== html) { $(id).innerHTML = html; $(id).dataset.h = html; } }
@@ -15,9 +15,41 @@ async function refresh() {
   const d = await get("/api/live");
   names = d.signals;
   for (const k in d.stats) $(k).textContent = d.stats[k].toLocaleString("en-IN");
-  set("stream", d.tx.map(t => `<tr><td>${time(t.ts)}</td><td>${esc(t.src)}</td><td>${esc(t.dst)}</td><td>${inr(t.amount)}</td></tr>`).join(""));
-  set("alerts", d.alerts.map(a => `<div class="alert ${a.severity}" data-alert="${a.id}"><b>${a.severity}</b> · ${esc(a.account)} · ${inr(a.amount)} <span class="muted">${time(a.ts)} · AI score ${a.score} · ✓ sent to RBI Inbox (demo)</span><br>${chips(a)}</div>`).join("") || `<p class="muted">No alerts yet.</p>`);
+  if (!paused) feed("stream", d.tx, txRow);
+  feed("alerts", d.alerts, alertCard);
   set("reports", d.alerts.map(a => `<tr data-alert="${a.id}"><td>#${a.id}</td><td>${time(a.ts)}</td><td>${esc(a.account)}</td><td>${inr(a.amount)}</td><td>${chips(a)}</td><td>${a.severity}</td><td>${a.score}</td><td>${a.verdict ? (a.verdict === "fraud" ? "✅ Fraud confirmed" : "⚪ False alarm") : `<button data-v="fraud" data-id="${a.id}">Fraud</button> <button data-v="false" data-id="${a.id}">False alarm</button>`}</td></tr>`).join(""));
+}
+
+// add only new items on top, so open cards stay open and only new rows animate
+function feed(id, items, make) {
+  const box = $(id), have = new Set([...box.children].map(c => c.dataset.key));
+  const first = !have.size;
+  [...items].reverse().forEach(item => {
+    if (have.has(String(item.id))) return;
+    const el = make(item);
+    el.dataset.key = item.id;
+    if (!first) el.classList.add("new");
+    const keep = box.scrollTop;
+    box.prepend(el);
+    if (keep > 0) box.scrollTop = keep + el.offsetHeight; // do not move what the user is reading
+  });
+  while (box.children.length > 80) box.lastElementChild.remove();
+}
+const el = (tag, cls, html) => Object.assign(document.createElement(tag), { className: cls, innerHTML: html });
+const txRow = t => el("div", "tx" + (t.flagged ? " hot" : ""), `<time>${time(t.ts)}</time><span class="who">${esc(t.src)}<i>→</i>${esc(t.dst)}</span><b>${inr(t.amount)}</b>`);
+function alertCard(a) {
+  const card = el("article", "case " + a.severity, `<button class="sum" aria-expanded="false">
+      <span class="sev">${a.severity}</span>
+      <span class="main"><strong>${esc(a.account)}</strong><small>${esc(a.src)} → ${esc(a.dst)} · ${time(a.ts)}</small></span>
+      <b>${inr(a.amount)}</b><span class="caret">⌄</span></button>
+    <div class="why"><h3>Why is this suspected?</h3>
+      <ol>${a.reasons.map((r, i) => `<li><em>${esc(names[a.signals[i]])}</em>${esc(r)}</li>`).join("")}</ol>
+      <div class="meter"><span>AI score</span><div><i style="width:${a.score}%"></i></div><b>${a.score}/100</b></div>
+      <div class="acts"><button data-graph="${a.id}">View money graph</button><button data-v="fraud" data-id="${a.id}">Confirm fraud</button><button data-v="false" data-id="${a.id}">False alarm</button></div>
+      <p class="muted">✓ Sent to RBI Inbox (demo)</p>
+    </div>`);
+  card.querySelector(".sum").onclick = e => e.currentTarget.setAttribute("aria-expanded", card.classList.toggle("open"));
+  return card;
 }
 
 function bars(id, W, H, labels, series, colors) {
@@ -59,8 +91,13 @@ async function graph(id) {
 }
 
 document.addEventListener("click", async e => {
-  const v = e.target.closest("[data-v]"), row = e.target.closest("[data-alert]"), tab = e.target.closest("[data-page]");
-  if (v) { await post(`/api/alerts/${v.dataset.id}/verdict`, { verdict: v.dataset.v }); refresh(); }
+  const gb = e.target.closest("[data-graph]"), v = e.target.closest("[data-v]"), row = e.target.closest("[data-alert]"), tab = e.target.closest("[data-page]");
+  if (gb) graph(gb.dataset.graph);
+  else if (v) {
+    await post(`/api/alerts/${v.dataset.id}/verdict`, { verdict: v.dataset.v });
+    if (v.closest(".acts")) v.closest(".acts").innerHTML = `<button data-graph="${v.dataset.id}">View money graph</button><span>${v.dataset.v === "fraud" ? "✅ Confirmed as fraud" : "⚪ Marked false alarm"}</span>`;
+    refresh();
+  }
   else if (row) graph(row.dataset.alert);
   else if (tab) {
     page = tab.dataset.page;
@@ -78,6 +115,7 @@ $("pay").onsubmit = async e => {
   refresh();
 };
 $("inject").onclick = async () => { await post("/api/inject-fraud", {}); $("msg").textContent = "Attack started. Watch the alerts for the next minute."; };
+$("pause").onclick = () => { paused = !paused; $("pause").textContent = paused ? "Resume" : "Pause"; };
 $("close").onclick = () => $("modal").close();
 $("day").onchange = daily;
 $("print").onclick = () => print();

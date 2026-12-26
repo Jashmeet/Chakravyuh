@@ -3,38 +3,46 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Chakravyuh Live Monitor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/monitor.css">
 </head>
 <body>
 <header>
   <div class="brand"><i></i><div><h1>CHAKRAVYUH</h1><p>live fraud monitor</p></div></div>
-  <nav><button data-page="live" class="on">📡 Live</button><button data-page="inbox">🏛 RBI Inbox (demo)</button><button data-page="daily">📊 Daily Report</button></nav>
-  <a class="tab" href="/">🕸 Money Trail</a>
+  <nav><button data-page="live" class="on">Live</button><button data-page="inbox">RBI Inbox (demo)</button><button data-page="daily">Daily Report</button></nav>
+  <a class="tab" href="/trail">Money Trail</a>
   <span class="sim">SIMULATION · not connected to RBI or any bank</span>
 </header>
 
 <section id="live" class="page on">
-  <div class="stats">
+  <div class="kpis">
     <div><label>Transactions today</label><b id="total">0</b></div>
-    <div class="warn"><label>Flagged</label><b id="flagged">0</b></div>
+    <div class="warn"><label>Suspected</label><b id="flagged">0</b></div>
     <div class="bad"><label>Actual fraud*</label><b id="fraud">0</b></div>
     <div class="good"><label>False alarms*</label><b id="false_alarms">0</b></div>
   </div>
-  <div class="card">
-    <h2>Send a test payment (a judge can try this)</h2>
-    <form id="pay" class="form">
-      <input name="sender" value="JUDGE" required aria-label="From"> →
-      <input name="receiver" value="TEST01" required aria-label="To">
-      <input name="amount" type="number" value="50000" min="1" required aria-label="Amount">
-      <label><input name="new_account" type="checkbox" checked style="width:auto"> receiver is a new account</label>
-      <button class="primary">Send payment</button>
-      <button type="button" id="inject" class="freeze">⚡ Inject a fraud attack</button>
-      <span id="msg" class="muted"></span>
-    </form>
-  </div>
-  <div class="two">
-    <div class="card"><h2>● Live transaction stream</h2><div class="scroll"><table><thead><tr><th>Time</th><th>From</th><th>To</th><th>Amount</th></tr></thead><tbody id="stream"></tbody></table></div></div>
-    <div class="card"><h2>Instant alerts (click for graph)</h2><div class="scroll" id="alerts"></div></div>
+  <form id="pay" class="bar">
+    <span class="lbl">Test payment</span>
+    <input name="sender" value="JUDGE" required aria-label="From"><span>→</span>
+    <input name="receiver" value="TEST01" required aria-label="To">
+    <input name="amount" type="number" value="50000" min="1" required aria-label="Amount">
+    <label class="check"><input name="new_account" type="checkbox" checked> new account</label>
+    <button class="primary">Send</button>
+    <span id="msg" class="muted" role="status"></span>
+    <button type="button" id="inject" class="attack">⚡ Inject fraud attack</button>
+  </form>
+  <div class="split">
+    <div class="pane">
+      <div class="head"><h2><span class="dot"></span>All transactions</h2><button id="pause" type="button">Pause</button></div>
+      <div class="cols"><span>Time</span><span>From → To</span><span>Amount</span></div>
+      <div id="stream" class="list"></div>
+    </div>
+    <div class="pane suspects">
+      <div class="head"><h2>Suspected transactions</h2><span class="muted">click to see why</span></div>
+      <div id="alerts" class="list"></div>
+    </div>
   </div>
 </section>
 

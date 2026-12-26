@@ -6,7 +6,7 @@ def test_patterns_fire():
     assert det.check(0, "VICTIM", "M", 60000)[0][1] == ["NEW_DORMANT"]
     det.check(10, "M", "A", 20000)
     det.check(20, "M", "B", 20000)
-    hits = dict((acc, s) for acc, s, _ in det.check(30, "M", "C", 19000))
+    hits = dict((acc, s) for acc, s, _, _ in det.check(30, "M", "C", 19000))
     assert "RAPID" in hits["M"] and "SPLIT" in hits["M"]
 
 
