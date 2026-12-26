@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chakravyuh</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <div class="brand"><i></i><div><h1>CHAKRAVYUH</h1><p>paise ka chakravyuh todo</p></div></div>
+  <nav id="cases"></nav>
+  <span class="sim">SIMULATION · synthetic data</span>
+</header>
+
+<section class="stats">
+  <div><label>Chori hua</label><b id="sTotal">₹0</b></div>
+  <div class="warn"><label>Abhi jaal mein</label><b id="sRisk">₹0</b></div>
+  <div class="bad"><label>Cash nikal gaya</label><b id="sLost">₹0</b></div>
+  <div class="good"><label>Bach sakta hai / bacha</label><b id="sSaved">₹0</b></div>
+</section>
+
+<main>
+  <section class="stage">
+    <div class="toolbar">
+      <button id="play" class="primary">▶ Fraud shuru karo</button>
+      <button id="freezeAll" class="freeze" disabled>❄ Poora jaal freeze</button>
+      <button id="reset">↺ Reset</button>
+      <select id="speed" aria-label="Speed"><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option></select>
+      <span class="clock">T+<b id="clock">00:00</b></span>
+    </div>
+    <div class="graph"><canvas id="cv"></canvas><div id="story"></div><div id="banner"></div></div>
+  </section>
+
+  <aside>
+    <div class="card"><h2>Agla khatra</h2><div id="predict"><p class="muted">Fraud shuru hote hi yahan prediction aayega.</p></div></div>
+    <div class="card"><h2>Account jaanch</h2><div id="detail"><p class="muted">Graph mein kisi account par click karo.</p></div></div>
+    <div class="card grow"><h2>Live feed</h2><ul id="feed"></ul></div>
+  </aside>
+</main>
+
+<section class="bottom">
+  <div class="card"><h2>Race against time: kitni der mein freeze kiya, kitna bacha</h2><svg id="race" viewBox="0 0 700 170"></svg></div>
+  <div class="card report">
+    <h2>Victim help</h2>
+    <p>Ek click mein complaint ka draft, poore money trail ke saath.</p>
+    <button id="report" class="primary">📄 Complaint draft banao</button>
+    <p class="muted" id="metrics"></p>
+  </div>
+</section>
+
+<dialog id="modal">
+  <h2>Complaint draft</h2>
+  <textarea id="draft" rows="16"></textarea>
+  <p class="muted">Fraud hua ho to turant 1930 par call karein ya cybercrime.gov.in par report karein.</p>
+  <div><button id="copy" class="primary">Copy</button> <button id="close">Band karo</button></div>
+</dialog>
+<script src="/static/app.js"></script>
+</body>
+</html>
