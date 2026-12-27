@@ -1,21 +1,23 @@
 import asyncio
 import csv
 import io
+import os
 import time
+from collections import Counter
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import engine
+from . import engine, upload
 from .cluster import SINGLE, Cluster
 from .data import SCENARIOS, case_accounts
 from .live import SIGNALS, day_of
 from .model import score, train
-from .regions import DISTRICT, REGIONS, region_of
+from .regions import DISTRICT, REGIONS, is_outside, place_of, region_of
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 MODEL, METRICS = train()
@@ -51,6 +53,7 @@ class Payment(BaseModel):
     receiver: str = Field(min_length=1, max_length=20, pattern=ACCOUNT)
     amount: int = Field(gt=0, le=10_000_000)
     new_account: bool = False
+    source: str = Field(default="", max_length=60)  # name of the bank server sending this
 
 
 class Verdict(BaseModel):
@@ -78,18 +81,24 @@ def state(region: str = ""):
     merged = {}
     for r in recent.values():
         merged.update({t["uid"]: {**t, "flagged": max(t["flagged"], merged.get(t["uid"], {}).get("flagged", 0))} for t in r["tx"]})
-    tag = lambda t: {**t, "from_region": region_of(t["src"]), "to_region": region_of(t["dst"])}
+    tag = lambda t: {**t, "from_region": region_of(t["src"]), "to_region": region_of(t["dst"]),
+                     "from_place": place_of(t["src"]), "to_place": place_of(t["dst"])}
     every = sorted((tag(t) for t in merged.values()), key=lambda t: -t["ts"])
     alerts = sorted((a for r in chosen for a in recent.get(r, {}).get("alerts", [])), key=lambda a: -a["ts"])[:60]
     flagged = {u for r in chosen if r in stats for u in stats[r]["flagged"]}
     fraud = {u for r in chosen if r in stats for u in stats[r]["fraud"]}
+    false = {u for r in chosen if r in stats for u in stats[r]["false"]}
+    places = Counter()
+    for r in chosen:
+        places.update(stats.get(r, {}).get("places", {}))
     lat = [stats[r]["latency"] for r in chosen if r in stats and stats[r]["latency"]]
-    return {"district": DISTRICT, "single": SINGLE, "signals": SIGNALS, "blocked": C.blocked,
+    return {"district": DISTRICT, "single": SINGLE, "places": places.most_common(), "sent": sum(places.values()),
+            "source": C.source if time.time() - C.source_seen < 60 else None, "signals": SIGNALS, "blocked": C.blocked,
             "regions": [{"id": r, "name": n, "x": x, "y": y, "online": r in stats, "queued": len(C.outbox[r]),
                          "tx": stats.get(r, {}).get("tx", 0), "suspected": len(stats.get(r, {}).get("flagged", []))}
                         for r, (n, x, y) in REGIONS.items()],
             "stats": {"total": stats.get(region, {}).get("tx", 0) if region else sum(s["owned"] for s in stats.values()),
-                      "flagged": len(flagged), "fraud": len(fraud), "false_alarms": len(flagged - fraud),
+                      "flagged": len(flagged), "fraud": len(fraud), "false_alarms": len(false),
                       "latency": round(sum(lat) / len(lat), 2) if lat else 0},
             "tx": [t for t in every if not region or region in (t["from_region"], t["to_region"])][:60],
             "flow": every[:25], "alerts": alerts}
@@ -109,6 +118,8 @@ def search(q: str = ""):
 @app.get("/api/account/{acc}")
 def account(acc: str):
     home = region_of(acc.upper())
+    if is_outside(acc.upper()):
+        return {"id": acc.upper(), "outside": place_of(acc.upper())}
     if not home:
         raise HTTPException(404, "ATM is not a customer account")
     got = C.gather("account", acc.upper(), only=home)
@@ -136,9 +147,25 @@ def node_power(region: str, action: str):
 
 
 @app.post("/api/transactions")
-def add_transaction(p: Payment):
-    """A bank system would push each payment here."""
-    return C.payment(p.sender.upper(), p.receiver.upper(), p.amount, p.new_account)
+def add_transaction(p: Payment, x_api_key: str = Header(default="")):
+    """A bank system pushes each payment here. Set CHAKRAVYUH_KEY to require a key."""
+    if os.getenv("CHAKRAVYUH_KEY") and x_api_key != os.environ["CHAKRAVYUH_KEY"]:
+        raise HTTPException(401, "Wrong API key")
+    return C.payment(p.sender.upper(), p.receiver.upper(), p.amount, p.new_account, p.source.strip())
+
+
+@app.post("/api/upload")
+async def check_file(request: Request, name: str = "payments.xlsx"):
+    """The file is sent as the raw request body. It is analysed in memory and not saved."""
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > 5_000_000:
+            raise HTTPException(413, "File is larger than 5 MB")
+    try:
+        return await asyncio.to_thread(upload.analyse, bytes(body), name, C.model)
+    except ValueError as err:
+        raise HTTPException(400, str(err))
 
 
 @app.post("/api/inject-fraud")
@@ -153,6 +180,7 @@ def build_report(day, region):
     alerts = sorted((a for p in parts.values() for a in p["alerts"]), key=lambda a: -a["ts"])
     flagged = {a["uid"]: a for a in alerts}
     real = {a["uid"] for a in alerts if a["truth"]}
+    wrong = {a["uid"] for a in alerts if a["truth"] == 0}
     hourly = [[0, 0] for _ in range(24)]
     for uid, a in flagged.items():
         hourly[time.gmtime(a["ts"] + 19800).tm_hour][0 if uid in real else 1] += 1
@@ -164,7 +192,7 @@ def build_report(day, region):
             x["flagged"].update(d["flagged"])
             x["fraud"].update(d["fraud"])
     return {"day": day, "total": sum(p["total"] for p in parts.values()), "flagged": len(flagged), "fraud": len(real),
-            "false_alarms": len(flagged) - len(real), "confirmed": sum(a["verdict"] == "fraud" for a in alerts),
+            "false_alarms": len(wrong), "confirmed": sum(a["verdict"] == "fraud" for a in alerts),
             "cleared": sum(a["verdict"] == "false" for a in alerts),
             "by_signal": {s: sum(s in a["signals"] for a in alerts) for s in SIGNALS}, "hourly": hourly,
             "days": [{"day": k, "flagged": len(v["flagged"]), "fraud": len(v["fraud"])} for k, v in sorted(days.items())][-7:],
@@ -184,7 +212,7 @@ def report_csv(day: str = "", region: str = ""):
     for a in build_report(day, region)["alerts"]:
         w.writerow([a["id"], a["region"], time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(a["ts"] + 19800)), a["account"], a["src"],
                     a["dst"], a["amount"], "|".join(a["signals"]), a["severity"], a["score"], a["verdict"] or "pending",
-                    "fraud" if a["truth"] else "genuine"])
+                    {1: "fraud", 0: "genuine"}.get(a["truth"], "unknown")])
     return Response(out.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": "attachment; filename=chakravyuh_report.csv"})
 

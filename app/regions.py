@@ -16,8 +16,26 @@ FIRST = ["Aarav", "Diya", "Kabir", "Meera", "Rohan", "Sana", "Vikram", "Isha", "
 LAST = ["Sharma", "Verma", "Tyagi", "Chaudhary", "Khan", "Saini", "Gupta", "Jain", "Malik", "Rana", "Siddiqui", "Pal"]
 
 
+INDIA = ["Delhi", "Mumbai", "Lucknow", "Jaipur", "Bengaluru", "Kolkata", "Noida", "Ghaziabad", "Chandigarh", "Pune"]
+ABROAD = ["Dubai, UAE", "Singapore", "London, UK", "Toronto, Canada", "Kathmandu, Nepal", "Hong Kong"]
+
+
+def is_outside(account):
+    """Accounts outside Meerut. In the demo their IDs start with IN (India) or GL (abroad)."""
+    return account[:2] in ("IN", "GL") and account[2:].isdigit()
+
+
+def place_of(account):
+    if account == "ATM":
+        return "ATM"
+    if is_outside(account):
+        cities = INDIA if account.startswith("IN") else ABROAD
+        return cities[zlib.crc32(account.encode()) % len(cities)]
+    return REGIONS[region_of(account)][0]
+
+
 def region_of(account):
-    return None if account == "ATM" else list(REGIONS)[zlib.crc32(account.encode()) % len(REGIONS)]
+    return None if account == "ATM" or is_outside(account) else list(REGIONS)[zlib.crc32(account.encode()) % len(REGIONS)]
 
 
 def customer(account, profile):

@@ -16,7 +16,7 @@ from .node import RegionNode
 from .regions import PORTS, REGIONS, region_of
 from datetime import datetime
 
-DATA = os.getenv("CHAKRAVYUH_DATA", "data")
+DATA = os.getenv("CHAKRAVYUH_DATA", "data_v3")
 SINGLE = os.getenv("CHAKRAVYUH_SINGLE") == "1"  # one process, for small free hosting
 
 
@@ -83,10 +83,12 @@ class Cluster:
                     raise RuntimeError("Region servers did not start. Are ports 8101-8107 free?")
                 time.sleep(.5)
         self.pool = ThreadPoolExecutor(8)
+        self.model = model if SINGLE else train_model()  # also used to check uploaded files
         self.lock = threading.RLock()
         self.world = World(int(time.time()))
         self.queue, self.outbox = [], {r: [] for r in REGIONS}
         self.blocked = 0
+        self.source, self.source_seen = None, 0  # a connected bank server
         self.held = {a for ids in self.gather("held").values() for a in ids}
         if all(self.gather("empty").values()):
             self.seed_history()
@@ -150,9 +152,10 @@ class Cluster:
         with self.lock:
             now, rng = time.time(), self.world.rng
             steps = []
-            for _ in range(rng.choice([1, 1, 2, 3])):
+            live_bank = now - self.source_seen < 60  # pause the simulator while a bank is sending
+            for _ in range(0 if live_bank else rng.choice([1, 1, 2, 3])):
                 steps += self.world.normal_tx()
-            if rng.random() < .025:
+            if not live_bank and rng.random() < .025:
                 steps += self.world.fraud()
             self.queue += [(now + d, a, b, m) for d, a, b, m in steps]
             due = sorted(e for e in self.queue if e[0] <= now)
@@ -167,21 +170,29 @@ class Cluster:
     def inject_fraud(self, region=None):
         with self.lock:
             now, steps = time.time(), self.world.fraud()
+            for _ in range(200):  # the receiving account should be in the chosen region, so its alerts show there
+                if not region or region_of(steps[0][2]) == region:
+                    break
+                steps = self.world.fraud()
             if region:  # start the attack from a victim in the chosen region
                 locals_ = [a for a in self.world.normal if region_of(a) == region]
                 old, new = steps[0][1], random.choice(locals_)
                 steps = [(d, new if a == old else a, b, m) for d, a, b, m in steps]
             self.queue += [(now + d, a, b, m) for d, a, b, m in steps]
 
-    def payment(self, src, dst, amount, new_account):
+    def payment(self, src, dst, amount, new_account, source=""):
         with self.lock:
+            if source:
+                self.source, self.source_seen = source, time.time()
             if src in self.held:
                 self.blocked += 1
                 return {"status": "blocked", "alerts_raised": 0}
             for acc in (src, dst):
                 if acc != "ATM" and acc not in self.world.profiles:
                     self.world.profiles[acc] = {"age": 5 if new_account and acc == dst else 700, "idle": 1}
-            self.route(self.message(time.time(), src, dst, amount))
+            msg = self.message(time.time(), src, dst, amount)
+            msg["known"] = not source  # no answer key for data from outside
+            self.route(msg)
             waiting = any(self.outbox[r] and not self.nodes[r].ready() for r in {region_of(src), region_of(dst)} - {None})
             return {"status": "queued" if waiting else "accepted", "alerts_raised": self.flush()}
 

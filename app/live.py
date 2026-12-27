@@ -82,6 +82,8 @@ class World:
         self.profiles, self.n = {}, 0
         self.normal = [self.account("U", 200, 3000, 0, 20) for _ in range(300)]
         self.shops = [self.account("SHOP", 400, 3000, 0, 1) for _ in range(6)]
+        self.outside = ([self.account("IN", 200, 3000, 0, 20) for _ in range(160)]
+                        + [self.account("GL", 200, 3000, 0, 20) for _ in range(60)])
         self.mules = set()
 
     def account(self, prefix, age_lo, age_hi, idle_lo, idle_hi):
@@ -101,6 +103,9 @@ class World:
     def normal_tx(self):
         r = self.rng
         a, b = r.sample(self.normal, 2)
+        if r.random() < .45:  # the other side is somewhere else in India or abroad
+            other = r.choice(self.outside)
+            a, b = (a, other) if r.random() < .6 else (other, b)
         amount = r.randint(50, 6000)
         if r.random() < .006:  # genuine large payment to a new account -> false alarm
             b, amount = self.account("U", 3, 25, 0, 2), r.randint(40000, 90000)
@@ -118,7 +123,8 @@ class World:
             steps = [(0, r.choice(self.normal), first, amount)]
             for i in range(3):
                 nxt, part = self.mule(), int(amount * .32)
-                steps += [(14 + i * 4, first, nxt, part), (35 + i * 6, nxt, "ATM", part)]
+                out = r.choice(self.outside) if i == 2 else "ATM"
+                steps += [(14 + i * 4, first, nxt, part), (35 + i * 6, nxt, out, part)]
         else:  # collector account: many victims
             first = self.mule()
             steps = [(i * 4, v, first, r.randint(3, 15) * 1000) for i, v in enumerate(r.sample(self.normal, 6))]

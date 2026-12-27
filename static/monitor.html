@@ -11,17 +11,20 @@
 <body>
 <header>
   <div class="brand"><i></i><div><h1>CHAKRAVYUH</h1><p>district fraud intelligence network</p></div></div>
+  <div id="source" class="source"></div>
   <div class="search">
     <input id="q" type="search" placeholder="Search district, constituency, account or name   ( / )" autocomplete="off" aria-label="Search">
     <div id="results"></div>
   </div>
-  <nav><button data-page="live" class="on">Live</button><button data-page="inbox">RBI Inbox (demo)</button><button data-page="daily">Daily Report</button></nav>
+  <nav><button data-page="live" class="on">Live</button><button data-page="inbox">RBI Inbox (demo)</button><button data-page="daily">Daily Report</button><button data-page="excel">Check Excel</button></nav>
   <a class="tab" href="/trail">Money Trail</a>
 </header>
 
 <div class="scope">
   <span id="crumbs"></span>
   <button id="power" hidden></button>
+  <button type="button" id="inject" class="attack">⚡ Inject fraud attack</button>
+  <span id="msg" role="status"></span>
   <span class="sim">SIMULATION · synthetic customers · not connected to RBI or any bank</span>
 </div>
 
@@ -37,16 +40,7 @@
       <div><label>Servers online</label><b id="online">0/7</b></div>
     </div>
   </div>
-  <form id="pay" class="bar">
-    <span class="lbl">Test payment</span>
-    <input name="sender" value="JUDGE" required aria-label="From"><span>→</span>
-    <input name="receiver" value="TEST01" required aria-label="To">
-    <input name="amount" type="number" value="50000" min="1" required aria-label="Amount">
-    <label class="check"><input name="new_account" type="checkbox" checked> new account</label>
-    <button class="primary">Send</button>
-    <span id="msg" class="muted" role="status"></span>
-    <button type="button" id="inject" class="attack">⚡ Inject fraud attack</button>
-  </form>
+  <div class="flowbar" id="flowbar"></div>
   <div class="split">
     <div class="pane">
       <div class="head"><h2><span class="dot"></span><span id="streamTitle">All transactions</span></h2><button id="pause" type="button">Pause</button></div>
@@ -57,6 +51,21 @@
       <div id="alerts" class="list"></div>
     </div>
   </div>
+</section>
+
+<section id="excel" class="page">
+  <div class="card form">
+    <label class="upload primary">⬆ Upload payment sheet<input type="file" id="file" accept=".xlsx,.csv" hidden></label>
+    <a class="tab" href="/static/sample_payments.xlsx" download>Download sample sheet (100 payments)</a>
+    <span class="muted" id="upmsg">Excel or CSV. Columns: Time, From Account, To Account, Amount. Optional: account age and inactive days.</span>
+  </div>
+  <div class="stats">
+    <div><label>Payments checked</label><b id="uTotal">0</b></div>
+    <div class="bad"><label>Possible fraud</label><b id="uFlag">0</b></div>
+    <div class="warn"><label>Amount in flagged rows</label><b id="uRisk">₹0</b></div>
+    <div class="good"><label>No pattern found</label><b id="uClean">0</b></div>
+  </div>
+  <div class="card"><div class="form"><h2 style="margin:0">Result</h2><button id="udl" hidden>⬇ Download result</button></div><div id="uresults"><p class="muted">Upload a sheet to see which payments may be fraud.</p></div></div>
 </section>
 
 <section id="inbox" class="page">

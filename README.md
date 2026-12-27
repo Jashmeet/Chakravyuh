@@ -18,7 +18,7 @@ and lets an investigator freeze it in time.
 
 ## District network (home page)
 - **Seven region servers** for Meerut district: Siwalkhas, Sardhana, Hastinapur, Kithore, Meerut Cantt,
-  Meerut City and Meerut South. Each is a separate process with its own database (`data/<region>.db`),
+  Meerut City and Meerut South. Each is a separate process with its own database (`data_v3/<region>.db`),
   detector and AI model, on ports 8101-8107
 - A central switch sends each payment to the sender's and receiver's region; each server analyses only its own customers
 - Stop a server from the screen: the others keep working, its payments queue (in the switch's memory)
@@ -31,14 +31,20 @@ and lets an investigator freeze it in time.
 Run **without** `--reload`: `python -m uvicorn app.main:app`, then open http://127.0.0.1:8000.
 On a small free host set `CHAKRAVYUH_SINGLE=1` to run all regions in one process (server stop is then simulated).
 
-Real integration would have a bank's system call `POST /api/transactions` for each payment:
+## Check a payment sheet
+**Check Excel** tab: upload `.xlsx` or `.csv` (Time, From Account, To Account, Amount; optional age and
+inactive days). Rows are analysed in time order using only the history inside that file. Without age and
+inactive columns, the new/dormant pattern cannot be detected. `python make_sample.py` recreates the sample.
+
+## Connecting a bank server
+The bank's system sends each payment to `POST /api/transactions` with `source` set to its name, which then
+appears in the header. The simulator pauses while a source is sending. Try it with:
 ```bash
-curl -X POST http://127.0.0.1:8000/api/transactions -H "Content-Type: application/json" \
-  -d '{"sender":"JUDGE","receiver":"TEST01","amount":50000,"new_account":true}'
+python bank_feed.py "Demo Cooperative Bank Server"
 ```
-In India, banks report suspicious transactions to FIU-IND; this project does not send anything to RBI or any authority.
-Data is stored in the `data/` folder (SQLite). Delete it to start fresh. Free hosts may erase it on restart.
-The seven-day history shown on first run is simulated.
+Set `CHAKRAVYUH_KEY` on both sides to require an API key. The source name is whatever the sender states.
+In this prototype a local account's constituency is assigned from its ID; a real deployment needs the bank's
+account-to-branch directory (`app/regions.py`). Nothing is sent to RBI or any authority.
 
 ## Run it
 Needs Python 3.10 or newer.

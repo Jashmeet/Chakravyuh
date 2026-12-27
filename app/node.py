@@ -5,13 +5,13 @@ import os
 import sqlite3
 import threading
 import time
-from collections import deque
+from collections import Counter, deque
 from pathlib import Path
 
 from fastapi import Body, FastAPI, HTTPException
 
 from .live import Detector, day_of, train_model
-from .regions import customer, region_of
+from .regions import customer, place_of, region_of
 
 METHODS = {"ingest", "stats", "recent", "report", "account", "around", "alert", "verdict", "hold", "held", "search", "empty"}
 
@@ -56,7 +56,7 @@ class RegionNode:
                     if region_of(acc) == self.region:
                         self.det.profiles[acc] = p
                         self.db.execute("INSERT OR IGNORE INTO people(id,age,idle) VALUES(?,?,?)", (acc, p["age"], p["idle"]))
-                owned = region_of(t["src"] if t["src"] != "ATM" else t["dst"]) == self.region
+                owned = (region_of(t["src"]) or region_of(t["dst"])) == self.region
                 day = day_of(t["ts"])
                 new = self.db.execute("INSERT OR IGNORE INTO tx VALUES(?,?,?,?,?,?,?)",
                                       (t["uid"], t["ts"], day, t["src"], t["dst"], t["amount"], int(owned))).rowcount
@@ -69,7 +69,7 @@ class RegionNode:
                     self.db.execute(
                         "INSERT INTO alerts(uid,ts,day,account,src,dst,amount,signals,reasons,severity,score,truth) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                         (t["uid"], t["ts"], day, acc, t["src"], t["dst"], t["amount"], json.dumps(signals),
-                         json.dumps(reasons), severity, score, int(acc in t["mules"])))
+                         json.dumps(reasons), severity, score, int(acc in t["mules"]) if t.get("known", True) else None))
                     raised += 1
                 self.latency.append((time.perf_counter() - start) * 1000)
             self.db.commit()
@@ -81,7 +81,12 @@ class RegionNode:
     def stats(self, day):
         with self.lock:
             one = lambda sql: self.db.execute(sql, (day,)).fetchone()[0]
-            return {"tx": one("SELECT COUNT(*) FROM tx WHERE day=?"), "owned": one("SELECT COUNT(*) FROM tx WHERE day=? AND owned=1"),
+            sent = [r[0] for r in self.db.execute("SELECT dst FROM tx WHERE day=? AND owned=1", (day,))]
+            src = [r[0] for r in self.db.execute("SELECT src FROM tx WHERE day=? AND owned=1", (day,))]
+            places = Counter(place_of(d) for s, d in zip(src, sent) if region_of(s) == self.region)
+            return {"sent": sum(places.values()), "places": places,
+                    "false": [r[0] for r in self.db.execute("SELECT DISTINCT uid FROM alerts WHERE day=? AND truth=0", (day,))],
+                    "tx": one("SELECT COUNT(*) FROM tx WHERE day=?"), "owned": one("SELECT COUNT(*) FROM tx WHERE day=? AND owned=1"),
                     "flagged": [r[0] for r in self.db.execute("SELECT DISTINCT uid FROM alerts WHERE day=?", (day,))],
                     "fraud": [r[0] for r in self.db.execute("SELECT DISTINCT uid FROM alerts WHERE day=? AND truth=1", (day,))],
                     "latency": round(sum(self.latency) / len(self.latency), 2) if self.latency else 0}
@@ -93,7 +98,7 @@ class RegionNode:
     def report(self, day):
         days = self.rows("SELECT day, SUM(owned) total FROM tx GROUP BY day ORDER BY day DESC LIMIT 7")
         for d in days:
-            d.update({k: v for k, v in self.stats(d["day"]).items() if k in ("flagged", "fraud")})
+            d.update({k: v for k, v in self.stats(d["day"]).items() if k in ("flagged", "fraud", "false")})
         return {"total": self.stats(day)["owned"], "days": days,
                 "alerts": self.rows("SELECT * FROM alerts WHERE day=? ORDER BY ts DESC", day)}
 
