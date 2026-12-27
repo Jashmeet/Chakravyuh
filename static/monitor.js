@@ -113,8 +113,8 @@ requestAnimationFrame(draw);
 // ---------- where the money goes ----------
 function where(d) {
   const from = region ? rname(region) : d.district;
-  set("flowbar", `<b>${d.sent.toLocaleString("en-IN")}</b><span>payments sent from ${esc(from)} today, to:</span>`
-    + d.places.map(([p, n]) => `<span class="place">${esc(p)} <b>${n}</b></span>`).join(""));
+  $("flowsum").innerHTML = `<b>${d.sent.toLocaleString("en-IN")}</b> payments sent from ${esc(from)} today`;
+  set("flowlist", d.places.map(([p, n]) => `<div><span>${esc(p)}</span><b>${n}</b></div>`).join("") || `<p class="muted">No payments yet.</p>`);
   set("source", d.source ? `<i class="on"></i><span><small>Connected bank server</small>${esc(d.source)}</span>` : `<i></i><span><small>Data source</small>Demo simulator</span>`);
 }
 
@@ -238,6 +238,7 @@ document.addEventListener("click", async e => {
   const t = sel => e.target.closest(sel);
   const who = t("[data-acc]"), gb = t("[data-graph]"), v = t("[data-v]"), row = t("[data-alert]"), tab = t("[data-page]"), srv = t("[data-region]"), go = t("[data-go]"), hb = t("[data-hold]");
   if (!t(".search")) set("results", "");
+  if (!t("#flowbar")) $("flowbar").open = false;
   if (who) { set("results", ""); account(who.dataset.acc); }
   else if (t("[data-shut]")) { $("drawer").classList.remove("on"); open = ""; }
   else if (hb) { await post(`/api/account/${hb.dataset.hold}/hold?on=${hb.dataset.on}`); account(hb.dataset.hold); }
@@ -259,11 +260,10 @@ document.addEventListener("click", async e => {
   }
 });
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape") { $("drawer").classList.remove("on"); open = ""; set("results", ""); }
+  if (e.key === "Escape") { $("flowbar").open = false; $("drawer").classList.remove("on"); open = ""; set("results", ""); }
   if (e.key === "/" && document.activeElement.tagName !== "INPUT") { e.preventDefault(); $("q").focus(); }
   if (e.key === "Enter" && e.target.matches("a[data-acc],a[data-all]")) e.target.click();
 });
-$("inject").onclick = async () => { await post("/api/inject-fraud?region=" + region); $("msg").textContent = `Attack started${region ? " in " + rname(region) : ""}. Watch for the next minute.`; };
 $("power").onclick = async () => { const r = state.regions.find(x => x.id === region); $("power").disabled = true; await post(`/api/nodes/${region}/${r.online ? "stop" : "start"}`); setTimeout(() => $("power").disabled = false, 3000); };
 $("pause").onclick = () => { paused = !paused; $("pause").textContent = paused ? "Resume" : "Pause"; };
 $("close").onclick = () => $("modal").close();

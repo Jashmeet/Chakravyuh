@@ -12,15 +12,12 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import engine, upload
+from . import upload
 from .cluster import SINGLE, Cluster
-from .data import SCENARIOS, case_accounts
 from .live import SIGNALS, day_of
-from .model import score, train
 from .regions import DISTRICT, REGIONS, is_outside, place_of, region_of
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
-MODEL, METRICS = train()
 C: Cluster  # created at startup
 
 
@@ -168,12 +165,6 @@ async def check_file(request: Request, name: str = "payments.xlsx"):
         raise HTTPException(400, str(err))
 
 
-@app.post("/api/inject-fraud")
-def inject(region: str = ""):
-    C.inject_fraud(pick(region))
-    return {"ok": True}
-
-
 def build_report(day, region):
     day, region = day or day_of(time.time()), pick(region)
     parts = C.gather("report", day, only=region)
@@ -243,44 +234,10 @@ def set_verdict(gid: str, v: Verdict):
     return {"ok": True}
 
 
-@app.get("/api/scenarios")
-def scenarios():
-    return [{"id": k, **{f: v[f] for f in ("title", "story", "victim", "amount")}}
-            for k, v in SCENARIOS.items()]
-
-
-@app.get("/api/case/{case_id}")
-def case(case_id: str, freeze: str = ""):
-    """freeze = "M1:4.0,M2:6.5" (account:minute). Stateless, so many viewers can use it."""
-    if case_id not in SCENARIOS:
-        raise HTTPException(404, "Unknown case")
-    try:
-        freezes = {a: float(m) for a, m in (p.split(":") for p in freeze.split(",") if p)}
-    except ValueError:
-        raise HTTPException(400, "freeze must look like M1:4,M2:6")
-    sc = SCENARIOS[case_id]
-    events, _ = engine.replay(sc["events"], freezes)
-    depth = engine.depths(sc["events"])
-    nodes = [{"id": "V", "name": sc["victim"], "type": "victim", "depth": 0}]
-    for acc_id, acc in case_accounts(case_id).items():
-        nodes.append({"id": acc_id, "name": acc["name"], "bank": acc["bank"], "type": "account",
-                      "age_days": acc["age_days"], "depth": depth[acc_id], **score(MODEL, acc)})
-    nodes.append({"id": "CASH", "name": "ATM cash", "type": "cash",
-                  "depth": max(depth[n["id"]] for n in nodes) + 1})
-    return {"nodes": nodes, "events": events, "outcome": engine.outcome(sc["events"], freezes),
-            "race": engine.race_curve(sc["events"]), "metrics": METRICS,
-            "end": max(e[0] for e in sc["events"]) + 3}
-
-
 @app.get("/")
 @app.get("/monitor")
 def home():
     return FileResponse(STATIC / "monitor.html")
-
-
-@app.get("/trail")
-def trail_page():
-    return FileResponse(STATIC / "index.html")
 
 
 app.mount("/static", StaticFiles(directory=STATIC), name="static")

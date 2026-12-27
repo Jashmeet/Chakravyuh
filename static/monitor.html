@@ -17,13 +17,12 @@
     <div id="results"></div>
   </div>
   <nav><button data-page="live" class="on">Live</button><button data-page="inbox">RBI Inbox (demo)</button><button data-page="daily">Daily Report</button><button data-page="excel">Check Excel</button></nav>
-  <a class="tab" href="/trail">Money Trail</a>
 </header>
 
 <div class="scope">
   <span id="crumbs"></span>
   <button id="power" hidden></button>
-  <button type="button" id="inject" class="attack">⚡ Inject fraud attack</button>
+  <details id="flowbar" class="drop"><summary id="flowsum">Payments sent today</summary><div id="flowlist"></div></details>
   <span id="msg" role="status"></span>
   <span class="sim">SIMULATION · synthetic customers · not connected to RBI or any bank</span>
 </div>
@@ -40,7 +39,6 @@
       <div><label>Servers online</label><b id="online">0/7</b></div>
     </div>
   </div>
-  <div class="flowbar" id="flowbar"></div>
   <div class="split">
     <div class="pane">
       <div class="head"><h2><span class="dot"></span><span id="streamTitle">All transactions</span></h2><button id="pause" type="button">Pause</button></div>

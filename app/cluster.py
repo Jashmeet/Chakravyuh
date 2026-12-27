@@ -2,7 +2,6 @@
 and holds payments for a server that is down until it returns."""
 import json
 import os
-import random
 import subprocess
 import sys
 import threading
@@ -166,19 +165,6 @@ class Cluster:
                 else:
                     self.route(self.message(*e))
             self.flush()
-
-    def inject_fraud(self, region=None):
-        with self.lock:
-            now, steps = time.time(), self.world.fraud()
-            for _ in range(200):  # the receiving account should be in the chosen region, so its alerts show there
-                if not region or region_of(steps[0][2]) == region:
-                    break
-                steps = self.world.fraud()
-            if region:  # start the attack from a victim in the chosen region
-                locals_ = [a for a in self.world.normal if region_of(a) == region]
-                old, new = steps[0][1], random.choice(locals_)
-                steps = [(d, new if a == old else a, b, m) for d, a, b, m in steps]
-            self.queue += [(now + d, a, b, m) for d, a, b, m in steps]
 
     def payment(self, src, dst, amount, new_account, source=""):
         with self.lock:
