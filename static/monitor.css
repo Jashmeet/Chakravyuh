@@ -121,8 +121,6 @@ td .sev{display:inline-block;padding:1px 7px;margin-right:6px}.sev.HIGH{color:va
 @media(max-width:1100px){.top{height:auto}.net{height:300px}}
 @media(max-width:700px){.net{height:340px}.many .server strong{max-width:46px}.many .server small{display:none}.far{display:none}}
 
-#simbtn{font-weight:700;color:var(--green);border-color:var(--green)}
-#simbtn.on{color:var(--red);border-color:var(--red)}
 #intro{position:fixed;inset:0;z-index:99;background:var(--bg);display:grid;place-content:center;justify-items:center;gap:18px;transition:opacity .4s}
 #intro.done{opacity:0;pointer-events:none}
 #intro svg,#intro b,#intro.play #intro.play svg{display:block;width:min(70vmin,380px);filter:drop-shadow(0 0 10px var(--cyan))}

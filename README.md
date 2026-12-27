@@ -100,7 +100,7 @@ some Delhi seats in the 13 new districts is approximate. Verify against official
 ## Related work
 RBI Innovation Hub's MuleHunter.AI works on mule-account detection.## Put it online (Vercel)
 Push to GitHub, import the repo on vercel.com and press **Deploy**. No settings are needed.
-Then open the site and press **Start live simulation**.
+Open the site and the simulation starts by itself.
 Data lives in temporary storage and resets when the server restarts.
 
 ## Security
