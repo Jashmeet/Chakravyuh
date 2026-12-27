@@ -10,18 +10,32 @@
 </head>
 <body>
 <header>
-  <div class="brand"><i></i><div><h1>CHAKRAVYUH</h1><p>live fraud monitor</p></div></div>
+  <div class="brand"><i></i><div><h1>CHAKRAVYUH</h1><p>district fraud intelligence network</p></div></div>
+  <div class="search">
+    <input id="q" type="search" placeholder="Search district, constituency, account or name   ( / )" autocomplete="off" aria-label="Search">
+    <div id="results"></div>
+  </div>
   <nav><button data-page="live" class="on">Live</button><button data-page="inbox">RBI Inbox (demo)</button><button data-page="daily">Daily Report</button></nav>
   <a class="tab" href="/trail">Money Trail</a>
-  <span class="sim">SIMULATION · not connected to RBI or any bank</span>
 </header>
 
+<div class="scope">
+  <span id="crumbs"></span>
+  <button id="power" hidden></button>
+  <span class="sim">SIMULATION · synthetic customers · not connected to RBI or any bank</span>
+</div>
+
 <section id="live" class="page on">
-  <div class="kpis">
-    <div><label>Transactions today</label><b id="total">0</b></div>
-    <div class="warn"><label>Suspected</label><b id="flagged">0</b></div>
-    <div class="bad"><label>Actual fraud*</label><b id="fraud">0</b></div>
-    <div class="good"><label>False alarms*</label><b id="false_alarms">0</b></div>
+  <div class="top">
+    <div class="net" id="net"><canvas id="wire"></canvas><div class="hub">BANK<br>SWITCH</div></div>
+    <div class="kpis">
+      <div><label>Transactions today</label><b id="total">0</b></div>
+      <div class="warn"><label>Suspected</label><b id="flagged">0</b></div>
+      <div class="bad"><label>Actual fraud*</label><b id="fraud">0</b></div>
+      <div class="good"><label>False alarms*</label><b id="false_alarms">0</b></div>
+      <div><label>Check time per payment</label><b><span id="latency">0</span><small> ms</small></b></div>
+      <div><label>Servers online</label><b id="online">0/7</b></div>
+    </div>
   </div>
   <form id="pay" class="bar">
     <span class="lbl">Test payment</span>
@@ -35,12 +49,11 @@
   </form>
   <div class="split">
     <div class="pane">
-      <div class="head"><h2><span class="dot"></span>All transactions</h2><button id="pause" type="button">Pause</button></div>
-      <div class="cols"><span>Time</span><span>From → To</span><span>Amount</span></div>
+      <div class="head"><h2><span class="dot"></span><span id="streamTitle">All transactions</span></h2><button id="pause" type="button">Pause</button></div>
       <div id="stream" class="list"></div>
     </div>
     <div class="pane suspects">
-      <div class="head"><h2>Suspected transactions</h2><span class="muted">click to see why</span></div>
+      <div class="head"><h2 id="suspectTitle">Suspected transactions</h2><span class="muted">click to see why</span></div>
       <div id="alerts" class="list"></div>
     </div>
   </div>
@@ -71,6 +84,7 @@
 </section>
 <p class="muted">* From the simulation's answer key. In real life this is known only after investigation.</p>
 
+<aside id="drawer" aria-label="Account details"></aside>
 <dialog id="modal"><h2 id="gTitle"></h2><p class="muted" id="gWhy"></p><svg class="chart" id="graph" viewBox="0 0 600 360"></svg><button id="close">Close</button></dialog>
 <script src="/static/monitor.js"></script>
 </body>

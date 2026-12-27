@@ -2,54 +2,155 @@ const $ = id => document.getElementById(id);
 const inr = n => "₹" + Math.round(n).toLocaleString("en-IN");
 const time = ts => new Date(ts * 1000).toLocaleTimeString("en-GB", { timeZone: "Asia/Kolkata" });
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-let names = {}, page = "live", paused = false;
+const acc = id => id === "ATM" ? "ATM" : `<a class="acc" data-acc="${esc(id)}" tabindex="0">${esc(id)}</a>`;
+let names = {}, page = "live", paused = false, region = "", state = null, open = "", version = 0;
 
-// redraw only when content changed, so clicks are not lost
 function set(id, html) { if ($(id).dataset.h !== html) { $(id).innerHTML = html; $(id).dataset.h = html; } }
-const get = async url => (await fetch(url)).json();
-const post = (url, body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const get = async url => { const r = await fetch(url); if (!r.ok) throw new Error((await r.json()).detail || r.status); return r.json(); };
+const post = (url, body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
 const chips = a => a.signals.map(s => `<span class="chip" title="${names[s]}">${s.replace("_", " ")}</span>`).join("");
+const rname = id => state?.regions.find(r => r.id === id)?.name || "ATM";
 
 async function refresh() {
   if (page === "daily") return daily();
-  const d = await get("/api/live");
-  names = d.signals;
+  const asked = version, d = await get("/api/state?region=" + region);
+  if (asked !== version) return; // region changed while loading
+  state = d; names = d.signals;
   for (const k in d.stats) $(k).textContent = d.stats[k].toLocaleString("en-IN");
-  if (!paused) feed("stream", d.tx, txRow);
-  feed("alerts", d.alerts, alertCard);
-  set("reports", d.alerts.map(a => `<tr data-alert="${a.id}"><td>#${a.id}</td><td>${time(a.ts)}</td><td>${esc(a.account)}</td><td>${inr(a.amount)}</td><td>${chips(a)}</td><td>${a.severity}</td><td>${a.score}</td><td>${a.verdict ? (a.verdict === "fraud" ? "✅ Fraud confirmed" : "⚪ False alarm") : `<button data-v="fraud" data-id="${a.id}">Fraud</button> <button data-v="false" data-id="${a.id}">False alarm</button>`}</td></tr>`).join(""));
+  $("online").textContent = `${d.regions.filter(r => r.online).length}/${d.regions.length}`;
+  network(d);
+  scope(d);
+  if (!paused) feed("stream", d.tx, t => t.uid, txRow);
+  feed("alerts", d.alerts, a => a.id, alertCard);
+  set("reports", d.alerts.map(a => `<tr data-alert="${a.id}"><td>${a.id}</td><td>${time(a.ts)}</td><td>${acc(a.account)}</td><td>${inr(a.amount)}</td><td>${chips(a)}</td><td>${a.severity}</td><td>${a.score}</td><td>${a.verdict ? (a.verdict === "fraud" ? "✅ Fraud confirmed" : "⚪ False alarm") : `<button data-v="fraud" data-id="${a.id}">Fraud</button> <button data-v="false" data-id="${a.id}">False alarm</button>`}</td></tr>`).join(""));
 }
 
-// add only new items on top, so open cards stay open and only new rows animate
-function feed(id, items, make) {
-  const box = $(id), have = new Set([...box.children].map(c => c.dataset.key));
-  const first = !have.size;
+function feed(id, items, key, make) {
+  const box = $(id), have = new Set([...box.children].map(c => c.dataset.key)), first = !have.size;
   [...items].reverse().forEach(item => {
-    if (have.has(String(item.id))) return;
-    const el = make(item);
-    el.dataset.key = item.id;
-    if (!first) el.classList.add("new");
+    if (have.has(key(item))) return;
+    const node = make(item);
+    node.dataset.key = key(item);
+    if (!first) node.classList.add("new");
     const keep = box.scrollTop;
-    box.prepend(el);
-    if (keep > 0) box.scrollTop = keep + el.offsetHeight; // do not move what the user is reading
+    box.prepend(node);
+    if (keep > 0) box.scrollTop = keep + node.offsetHeight;
   });
   while (box.children.length > 80) box.lastElementChild.remove();
 }
 const el = (tag, cls, html) => Object.assign(document.createElement(tag), { className: cls, innerHTML: html });
-const txRow = t => el("div", "tx" + (t.flagged ? " hot" : ""), `<time>${time(t.ts)}</time><span class="who">${esc(t.src)}<i>→</i>${esc(t.dst)}</span><b>${inr(t.amount)}</b>`);
+const txRow = t => el("div", "tx" + (t.flagged ? " hot" : ""), `<time>${time(t.ts)}</time>
+  <span class="who">${acc(t.src)}<i>→</i>${acc(t.dst)}<small>${rname(t.from_region)} → ${rname(t.to_region)}</small></span><b>${inr(t.amount)}</b>`);
 function alertCard(a) {
   const card = el("article", "case " + a.severity, `<button class="sum" aria-expanded="false">
       <span class="sev">${a.severity}</span>
-      <span class="main"><strong>${esc(a.account)}</strong><small>${esc(a.src)} → ${esc(a.dst)} · ${time(a.ts)}</small></span>
+      <span class="main"><strong>${esc(a.account)}</strong><small>${rname(a.region)} · ${time(a.ts)}</small></span>
       <b>${inr(a.amount)}</b><span class="caret">⌄</span></button>
     <div class="why"><h3>Why is this suspected?</h3>
       <ol>${a.reasons.map((r, i) => `<li><em>${esc(names[a.signals[i]])}</em>${esc(r)}</li>`).join("")}</ol>
+      <p class="route">${acc(a.src)} → ${acc(a.dst)}</p>
       <div class="meter"><span>AI score</span><div><i style="width:${a.score}%"></i></div><b>${a.score}/100</b></div>
-      <div class="acts"><button data-graph="${a.id}">View money graph</button><button data-v="fraud" data-id="${a.id}">Confirm fraud</button><button data-v="false" data-id="${a.id}">False alarm</button></div>
+      <div class="acts"><button data-acc="${esc(a.account)}">Full account details</button><button data-graph="${a.id}">Money graph</button><button data-v="fraud" data-id="${a.id}">Confirm fraud</button><button data-v="false" data-id="${a.id}">False alarm</button></div>
       <p class="muted">✓ Sent to RBI Inbox (demo)</p>
     </div>`);
   card.querySelector(".sum").onclick = e => e.currentTarget.setAttribute("aria-expanded", card.classList.toggle("open"));
   return card;
+}
+
+// ---------- network of region servers ----------
+const wire = $("wire"), g = wire.getContext("2d");
+let spots = {}, pulses = [], seen = null;
+function network(d) {
+  const box = $("net"), W = box.clientWidth, H = box.clientHeight, ratio = devicePixelRatio || 1;
+  if (wire.width !== Math.round(W * ratio) || wire.height !== Math.round(H * ratio)) { wire.width = W * ratio; wire.height = H * ratio; }
+  for (const r of d.regions) {
+    spots[r.id] = { x: r.x, y: r.y, online: r.online };
+    let b = box.querySelector(`[data-region="${r.id}"]`);
+    if (!b) { b = el("button", "server", ""); b.type = "button"; b.dataset.region = r.id; b.style.left = r.x * 100 + "%"; b.style.top = r.y * 100 + "%"; box.append(b); }
+    b.classList.toggle("off", !r.online); b.classList.toggle("on", region === r.id);
+    const html = `<strong>${r.name}</strong><small>${r.online ? `${r.tx.toLocaleString("en-IN")} tx · <em>${r.suspected}</em>` : `OFFLINE · ${r.queued} queued`}</small>`;
+    if (b.dataset.h !== html) { b.innerHTML = html; b.dataset.h = html; }
+  }
+  const fresh = seen ? d.flow.filter(t => !seen.has(t.uid)) : [];
+  seen = new Set(d.flow.map(t => t.uid));
+  fresh.forEach((t, i) => pulses.push({ a: t.from_region, z: t.to_region, hot: t.flagged, start: performance.now() + i * 120 }));
+}
+function draw(now) {
+  const W = wire.clientWidth, H = wire.clientHeight, ratio = devicePixelRatio || 1;
+  g.setTransform(ratio, 0, 0, ratio, 0, 0); g.clearRect(0, 0, W, H);
+  const hub = { x: W / 2, y: H / 2 };
+  const at = id => spots[id] ? { x: spots[id].x * W, y: spots[id].y * H } : hub;
+  for (const id in spots) {
+    const p = at(id);
+    g.beginPath(); g.moveTo(hub.x, hub.y); g.lineTo(p.x, p.y); g.setLineDash(spots[id].online ? [] : [4, 6]);
+    g.strokeStyle = !spots[id].online ? "#ff4d6a88" : region === id ? "#38e1ff99" : "#2a3a6a"; g.stroke(); g.setLineDash([]);
+  }
+  pulses = pulses.filter(p => now - p.start < 1400);
+  for (const p of pulses) {
+    const k = (now - p.start) / 1400;
+    if (k < 0) continue;
+    const point = q => { const from = q < .5 ? at(p.a) : hub, to = q < .5 ? hub : at(p.z), f = q < .5 ? q * 2 : (q - .5) * 2; return { x: from.x + (to.x - from.x) * f, y: from.y + (to.y - from.y) * f }; };
+    for (let n = 0; n < 5; n++) {
+      if (k - n * .025 < 0) break;
+      const s = point(k - n * .025);
+      g.globalAlpha = 1 - n * .2; g.fillStyle = p.hot ? "#ff4d6a" : "#38e1ff";
+      g.beginPath(); g.arc(s.x, s.y, (p.hot ? 4.5 : 2.6) * (1 - n * .12), 0, 7); g.fill();
+    }
+    g.globalAlpha = 1;
+  }
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+
+// ---------- region scope and search ----------
+function choose(id) {
+  region = region === id ? "" : id; version++;
+  $("stream").innerHTML = ""; $("alerts").innerHTML = ""; seen = null;
+  refresh();
+}
+function scope(d) {
+  const r = d.regions.find(x => x.id === region);
+  set("crumbs", `<a data-all tabindex="0">${d.district} district</a> › <b>${r ? r.name + " constituency" : "all 7 constituencies"}</b>`);
+  $("streamTitle").textContent = r ? `From or to ${r.name}` : "All transactions";
+  $("suspectTitle").textContent = r ? `Suspected in ${r.name}` : "Suspected transactions";
+  $("power").hidden = !r;
+  if (r) { $("power").textContent = r.online ? `⏻ Stop ${r.name} server` : `⏻ Start ${r.name} server`; $("power").className = r.online ? "" : "down"; }
+}
+let typing;
+async function search() {
+  const q = $("q").value.trim();
+  if (!q) return set("results", "");
+  const d = await get("/api/search?q=" + encodeURIComponent(q));
+  if (q !== $("q").value.trim()) return;
+  set("results", (d.district ? `<button data-go="all"><strong>${d.district}</strong><small>District · ${d.regions.length} constituencies</small></button>` : "")
+    + d.regions.map(r => `<button data-go="${r.id}" class="${d.district ? "sub" : ""}"><strong>${r.name}</strong><small>Constituency server</small></button>`).join("")
+    + d.accounts.map(a => `<button data-acc="${esc(a.id)}"><strong>${esc(a.name)}</strong><small>${esc(a.id)} · ${rname(a.region)}</small></button>`).join("")
+    || `<p class="muted">Nothing found</p>`);
+}
+$("q").oninput = () => { clearTimeout(typing); typing = setTimeout(search, 200); };
+$("q").onfocus = search;
+
+// ---------- account drawer ----------
+async function account(id) {
+  open = id;
+  const box = $("drawer");
+  box.classList.add("on");
+  box.innerHTML = `<p class="muted">Loading ${esc(id)}…</p>`;
+  try { render(await get("/api/account/" + encodeURIComponent(id))); }
+  catch (e) { box.innerHTML = `<button data-shut>✕ Close</button><p>${esc(e.message)}</p>`; }
+}
+function render(a) {
+  if (open !== a.id) return;
+  names = a.signals;
+  const risk = a.alerts.length ? Math.max(...a.alerts.map(x => x.score)) : 0;
+  const field = (k, v) => `<div><label>${k}</label><span>${esc(v)}</span></div>`;
+  $("drawer").innerHTML = `<div class="dh"><div><h2>${esc(a.name)}</h2><p class="muted">${esc(a.id)} · ${esc(a.branch)}</p></div><button data-shut aria-label="Close">✕</button></div>
+    <div class="verdict ${a.held ? "held" : a.alerts.length ? "risk" : "ok"}">${a.held ? "❄ On hold: outgoing payments are blocked" : a.alerts.length ? `${a.alerts.length} alert(s) · highest AI score ${risk}/100` : "No alerts on this account"}</div>
+    <div class="grid">${field("Account no.", a.number)}${field("Type", a.type)}${field("Mobile", a.mobile)}${field("KYC", a.kyc)}${field("Opened", a.opened)}${field("Age", a.age_days + " days")}${field("Received today", inr(a.in_today))}${field("Sent today", inr(a.out_today))}</div>
+    <button data-hold="${esc(a.id)}" data-on="${!a.held}" class="${a.held ? "" : "attack"}">${a.held ? "Release hold" : "❄ Place hold on account"}</button>
+    <h3>Alerts</h3>${a.alerts.map(x => `<div class="mini">${chips(x)}<p>${x.reasons.map(esc).join(" ")}</p><small class="muted">${time(x.ts)} · ${inr(x.amount)}</small></div>`).join("") || `<p class="muted">None</p>`}
+    <h3>Transaction history</h3><table>${a.history.slice(0, 40).map(t => `<tr><td>${time(t.ts)}<small class="muted"> ${t.day.slice(5)}</small></td><td>${t.src === a.id ? "to " + acc(t.dst) : "from " + acc(t.src)}</td><td class="${t.src === a.id ? "out" : "in"}">${t.src === a.id ? "−" : "+"}${inr(t.amount)}</td></tr>`).join("")}</table>
+    <p class="muted">Synthetic record. This profile has been opened ${a.views} time(s); every view is logged.</p>`;
 }
 
 function bars(id, W, H, labels, series, colors) {
@@ -61,16 +162,16 @@ function bars(id, W, H, labels, series, colors) {
 }
 
 async function daily() {
-  const day = $("day").value, r = await get("/api/report?day=" + day);
+  const day = $("day").value, r = await get(`/api/report?day=${day}&region=${region}`);
   names = r.signals;
   if (!day) $("day").value = r.day;
-  $("csv").href = "/api/report.csv?day=" + r.day;
+  $("csv").href = `/api/report.csv?day=${r.day}&region=${region}`;
   [["dTotal", r.total], ["dFlag", r.flagged], ["dFraud", r.fraud], ["dFalse", r.false_alarms]].forEach(([i, v]) => $(i).textContent = v.toLocaleString("en-IN"));
   $("review").textContent = `Analyst review so far: ${r.confirmed} alerts confirmed as fraud, ${r.cleared} marked false alarm.`;
   bars("week", 600, 220, r.days.map(d => d.day.slice(5)), [r.days.map(d => d.flagged), r.days.map(d => d.fraud)], ["#ffb547", "#ff4d6a"]);
   bars("patterns", 600, 220, Object.keys(r.by_signal).map(s => s.replace("_", " ")), [Object.values(r.by_signal)], ["#38e1ff"]);
   bars("hours", 1200, 180, r.hourly.map((_, h) => h), [r.hourly.map(h => h[0]), r.hourly.map(h => h[1])], ["#ff4d6a", "#56618a"]);
-  set("list", r.alerts.map(a => `<tr data-alert="${a.id}"><td>${time(a.ts)}</td><td>${esc(a.account)}</td><td>${esc(a.src)} → ${esc(a.dst)}</td><td>${inr(a.amount)}</td><td>${chips(a)}</td><td>${a.truth ? "🔴 Fraud" : "⚪ Genuine"}</td></tr>`).join(""));
+  set("list", r.alerts.map(a => `<tr data-alert="${a.id}"><td>${time(a.ts)}</td><td>${esc(a.account)}</td><td>${acc(a.src)} → ${acc(a.dst)}</td><td>${inr(a.amount)}</td><td>${chips(a)}</td><td>${a.truth ? "🔴 Fraud" : "⚪ Genuine"}</td></tr>`).join(""));
 }
 
 async function graph(id) {
@@ -87,17 +188,26 @@ async function graph(id) {
     + Object.entries(pos).map(([n, p]) => `<circle cx="${p.x}" cy="${p.y}" r="15" fill="#0b1124" stroke="${n === a.account ? "#ff4d6a" : "#38e1ff"}" stroke-width="${n === a.account ? 5 : 2}"/><text x="${p.x}" y="${p.y + 28}" fill="#e8edff" font-size="11" text-anchor="middle">${esc(n)}</text>`).join("");
   $("gTitle").textContent = `Alert #${a.id}: ${a.account}`;
   $("gWhy").textContent = a.signals.map(s => names[s]).join(" · ");
+  if (document.fullscreenElement) await document.exitFullscreen();
   $("modal").showModal();
 }
 
 document.addEventListener("click", async e => {
-  const gb = e.target.closest("[data-graph]"), v = e.target.closest("[data-v]"), row = e.target.closest("[data-alert]"), tab = e.target.closest("[data-page]");
-  if (gb) graph(gb.dataset.graph);
+  const t = sel => e.target.closest(sel);
+  const who = t("[data-acc]"), gb = t("[data-graph]"), v = t("[data-v]"), row = t("[data-alert]"), tab = t("[data-page]"), srv = t("[data-region]"), go = t("[data-go]"), hb = t("[data-hold]");
+  if (!t(".search")) set("results", "");
+  if (who) { set("results", ""); account(who.dataset.acc); }
+  else if (t("[data-shut]")) { $("drawer").classList.remove("on"); open = ""; }
+  else if (hb) { await post(`/api/account/${hb.dataset.hold}/hold?on=${hb.dataset.on}`); account(hb.dataset.hold); }
+  else if (gb) graph(gb.dataset.graph);
   else if (v) {
     await post(`/api/alerts/${v.dataset.id}/verdict`, { verdict: v.dataset.v });
-    if (v.closest(".acts")) v.closest(".acts").innerHTML = `<button data-graph="${v.dataset.id}">View money graph</button><span>${v.dataset.v === "fraud" ? "✅ Confirmed as fraud" : "⚪ Marked false alarm"}</span>`;
+    if (v.closest(".acts")) v.closest(".acts").innerHTML = `<button data-graph="${v.dataset.id}">Money graph</button><span>${v.dataset.v === "fraud" ? "✅ Confirmed as fraud" : "⚪ Marked false alarm"}</span>`;
     refresh();
   }
+  else if (go) { set("results", ""); $("q").value = ""; const id = go.dataset.go === "all" ? "" : go.dataset.go; if (id !== region) choose(id || region); }
+  else if (srv) choose(srv.dataset.region);
+  else if (t("[data-all]")) { if (region) choose(region); }
   else if (row) graph(row.dataset.alert);
   else if (tab) {
     page = tab.dataset.page;
@@ -106,15 +216,21 @@ document.addEventListener("click", async e => {
     refresh();
   }
 });
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") { $("drawer").classList.remove("on"); open = ""; set("results", ""); }
+  if (e.key === "/" && document.activeElement.tagName !== "INPUT") { e.preventDefault(); $("q").focus(); }
+  if (e.key === "Enter" && e.target.matches("a[data-acc],a[data-all]")) e.target.click();
+});
 $("pay").onsubmit = async e => {
   e.preventDefault();
   const f = new FormData(e.target);
   const res = await post("/api/transactions", { sender: f.get("sender"), receiver: f.get("receiver"), amount: +f.get("amount"), new_account: f.has("new_account") });
   const out = await res.json();
-  $("msg").textContent = !res.ok ? "Use letters and numbers only." : out.alerts_raised ? "🚨 Alert raised instantly" : "Payment accepted, no pattern hit";
+  $("msg").textContent = !res.ok ? "Use letters and numbers only." : out.status === "blocked" ? "🛑 Blocked: sender account is on hold" : out.status === "queued" ? "⏳ Queued: that region server is offline" : out.alerts_raised ? "🚨 Alert raised instantly" : "Payment accepted, no pattern hit";
   refresh();
 };
-$("inject").onclick = async () => { await post("/api/inject-fraud", {}); $("msg").textContent = "Attack started. Watch the alerts for the next minute."; };
+$("inject").onclick = async () => { await post("/api/inject-fraud?region=" + region); $("msg").textContent = `Attack started${region ? " in " + rname(region) : ""}. Watch for the next minute.`; };
+$("power").onclick = async () => { const r = state.regions.find(x => x.id === region); $("power").disabled = true; await post(`/api/nodes/${region}/${r.online ? "stop" : "start"}`); setTimeout(() => $("power").disabled = false, 3000); };
 $("pause").onclick = () => { paused = !paused; $("pause").textContent = paused ? "Resume" : "Pause"; };
 $("close").onclick = () => $("modal").close();
 $("day").onchange = daily;

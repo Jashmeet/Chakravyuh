@@ -16,13 +16,20 @@ and lets an investigator freeze it in time.
 - **Complaint draft** for the victim, including the trail
 - Three scripted cases: fake KYC call, digital arrest, task scam
 
-## Live monitor (home page)
-Left: every transaction live. Right: suspected ones; click to see why. The money-trail demo is at `/trail`.
-- A simulated bank stream arrives every second; you can also push a payment yourself
-- Four patterns are checked on every transaction: rapid forwarding, many unknown senders,
-  new/dormant account with a large amount, and splitting
-- A Random Forest scores each hit; the alert appears instantly in a **simulated** regulator inbox
-- Daily report with graphs, per-alert money graph, analyst review, CSV and PDF export
+## District network (home page)
+- **Seven region servers** for Meerut district: Siwalkhas, Sardhana, Hastinapur, Kithore, Meerut Cantt,
+  Meerut City and Meerut South. Each is a separate process with its own database (`data/<region>.db`),
+  detector and AI model, on ports 8101-8107
+- A central switch sends each payment to the sender's and receiver's region; each server analyses only its own customers
+- Stop a server from the screen: the others keep working, its payments queue (in the switch's memory)
+  and are processed when it returns
+- Search district, constituency, account ID or name; click any account for its (synthetic) profile and history
+- Place a hold on an account: further payments from it are blocked
+- Four patterns: rapid forwarding, many unknown senders, new/dormant account with a large amount, splitting
+- Daily report with graphs, CSV and PDF export, per-region when a region is selected
+
+Run **without** `--reload`: `python -m uvicorn app.main:app`, then open http://127.0.0.1:8000.
+On a small free host set `CHAKRAVYUH_SINGLE=1` to run all regions in one process (server stop is then simulated).
 
 Real integration would have a bank's system call `POST /api/transactions` for each payment:
 ```bash
@@ -30,7 +37,7 @@ curl -X POST http://127.0.0.1:8000/api/transactions -H "Content-Type: applicatio
   -d '{"sender":"JUDGE","receiver":"TEST01","amount":50000,"new_account":true}'
 ```
 In India, banks report suspicious transactions to FIU-IND; this project does not send anything to RBI or any authority.
-Data is stored in `chakravyuh_v2.db` (SQLite). Delete it to start fresh. Free hosts may erase it on restart.
+Data is stored in the `data/` folder (SQLite). Delete it to start fresh. Free hosts may erase it on restart.
 The seven-day history shown on first run is simulated.
 
 ## Run it
@@ -40,7 +47,7 @@ Needs Python 3.10 or newer.
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 python -m pip install -r requirements.txt
-python -m uvicorn app.main:app --reload
+python -m uvicorn app.main:app
 ```
 Open http://127.0.0.1:8000
 
@@ -64,6 +71,9 @@ Scripted fraud -> Trace engine (with freezes) -> FastAPI -> Browser (canvas grap
 | `app/data.py` | synthetic accounts, history and fraud cases |
 | `app/model.py` | behaviour features, model training, reasons |
 | `app/engine.py` | follows the money, applies freezes, race curve |
+| `app/node.py` | one region server: database, detector, model |
+| `app/cluster.py` | switch, routing, queueing, server control |
+| `app/regions.py` | constituencies and synthetic customer records |
 | `app/main.py` | API |
 | `static/` | UI (plain HTML, CSS, JavaScript; no build step) |
 

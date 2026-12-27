@@ -1,7 +1,6 @@
 import asyncio
 import csv
 import io
-import os
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -12,32 +11,44 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import engine
+from .cluster import SINGLE, Cluster
 from .data import SCENARIOS, case_accounts
-from .live import SIGNALS, Monitor, day_of
+from .live import SIGNALS, day_of
 from .model import score, train
+from .regions import DISTRICT, REGIONS, region_of
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 MODEL, METRICS = train()
-MONITOR = Monitor(os.getenv("CHAKRAVYUH_DB", "chakravyuh_v2.db"))
+C: Cluster  # created at startup
 
 
 @asynccontextmanager
 async def lifespan(_):
+    global C
+    C = await asyncio.to_thread(Cluster)
+
     async def stream():
         while True:
-            await asyncio.to_thread(MONITOR.tick)
+            try:
+                await asyncio.to_thread(C.tick)
+            except Exception as err:  # keep the stream alive
+                print("stream error:", err)
             await asyncio.sleep(1)
     task = asyncio.create_task(stream())
-    yield
-    task.cancel()
+    try:
+        yield
+    finally:
+        task.cancel()
+        C.close()
 
 
 app = FastAPI(title="Chakravyuh", lifespan=lifespan)
+ACCOUNT = "^[A-Za-z0-9_]+$"
 
 
 class Payment(BaseModel):
-    sender: str = Field(min_length=1, max_length=20, pattern="^[A-Za-z0-9_]+$")
-    receiver: str = Field(min_length=1, max_length=20, pattern="^[A-Za-z0-9_]+$")
+    sender: str = Field(min_length=1, max_length=20, pattern=ACCOUNT)
+    receiver: str = Field(min_length=1, max_length=20, pattern=ACCOUNT)
     amount: int = Field(gt=0, le=10_000_000)
     new_account: bool = False
 
@@ -46,66 +57,162 @@ class Verdict(BaseModel):
     verdict: str = Field(pattern="^(fraud|false)$")
 
 
-@app.post("/api/transactions")
-def add_transaction(p: Payment):
-    """This is where a bank system would push each payment in real use."""
-    ids = MONITOR.manual(p.sender.upper(), p.receiver.upper(), p.amount, p.new_account)
-    return {"alerts_raised": len(ids)}
+def pick(region):
+    if region and region not in REGIONS:
+        raise HTTPException(404, "Unknown region")
+    return region or None
 
 
-@app.post("/api/inject-fraud")
-def inject():
-    MONITOR.inject_fraud()
+def split_alert_id(gid):
+    region, _, number = gid.rpartition("-")
+    if region not in REGIONS or not number.isdigit():
+        raise HTTPException(404, "Unknown alert")
+    return region, int(number)
+
+
+@app.get("/api/state")
+def state(region: str = ""):
+    region, today = pick(region), day_of(time.time())
+    stats, recent = C.gather("stats", today), C.gather("recent", 60)
+    chosen = [region] if region else list(REGIONS)
+    merged = {}
+    for r in recent.values():
+        merged.update({t["uid"]: {**t, "flagged": max(t["flagged"], merged.get(t["uid"], {}).get("flagged", 0))} for t in r["tx"]})
+    tag = lambda t: {**t, "from_region": region_of(t["src"]), "to_region": region_of(t["dst"])}
+    every = sorted((tag(t) for t in merged.values()), key=lambda t: -t["ts"])
+    alerts = sorted((a for r in chosen for a in recent.get(r, {}).get("alerts", [])), key=lambda a: -a["ts"])[:60]
+    flagged = {u for r in chosen if r in stats for u in stats[r]["flagged"]}
+    fraud = {u for r in chosen if r in stats for u in stats[r]["fraud"]}
+    lat = [stats[r]["latency"] for r in chosen if r in stats and stats[r]["latency"]]
+    return {"district": DISTRICT, "single": SINGLE, "signals": SIGNALS, "blocked": C.blocked,
+            "regions": [{"id": r, "name": n, "x": x, "y": y, "online": r in stats, "queued": len(C.outbox[r]),
+                         "tx": stats.get(r, {}).get("tx", 0), "suspected": len(stats.get(r, {}).get("flagged", []))}
+                        for r, (n, x, y) in REGIONS.items()],
+            "stats": {"total": stats.get(region, {}).get("tx", 0) if region else sum(s["owned"] for s in stats.values()),
+                      "flagged": len(flagged), "fraud": len(fraud), "false_alarms": len(flagged - fraud),
+                      "latency": round(sum(lat) / len(lat), 2) if lat else 0},
+            "tx": [t for t in every if not region or region in (t["from_region"], t["to_region"])][:60],
+            "flow": every[:25], "alerts": alerts}
+
+
+@app.get("/api/search")
+def search(q: str = ""):
+    q = q.strip().lower()
+    if not q:
+        return {"regions": [], "accounts": []}
+    whole = q in DISTRICT.lower()
+    return {"district": DISTRICT if whole else None,
+            "regions": [{"id": r, "name": v[0]} for r, v in REGIONS.items() if whole or q in v[0].lower()],
+            "accounts": [a for rows in C.gather("search", q).values() for a in rows][:8]}
+
+
+@app.get("/api/account/{acc}")
+def account(acc: str):
+    home = region_of(acc.upper())
+    if not home:
+        raise HTTPException(404, "ATM is not a customer account")
+    got = C.gather("account", acc.upper(), only=home)
+    if home not in got:
+        raise HTTPException(404 if C.nodes[home].ready() else 503,
+                            "Account not found" if C.nodes[home].ready() else f"{REGIONS[home][0]} server is offline")
+    return {**got[home], "region_name": REGIONS[home][0], "signals": SIGNALS}
+
+
+@app.post("/api/account/{acc}/hold")
+def hold(acc: str, on: bool = True):
+    try:
+        C.set_hold(acc.upper(), on)
+    except (OSError, KeyError):
+        raise HTTPException(503, "Region server is offline")
+    return {"held": on}
+
+
+@app.post("/api/nodes/{region}/{action}")
+def node_power(region: str, action: str):
+    if region not in REGIONS or action not in ("start", "stop"):
+        raise HTTPException(404)
+    getattr(C.nodes[region], action)()
     return {"ok": True}
 
 
-@app.get("/api/live")
-def live():
-    today = day_of(time.time())
-    r = MONITOR.report(today)
-    return {"stats": {k: r[k] for k in ("total", "flagged", "fraud", "false_alarms")},
-            "tx": MONITOR.rows("SELECT *, EXISTS(SELECT 1 FROM alerts a WHERE a.tx=tx.id) AS flagged FROM tx ORDER BY ts DESC, id DESC LIMIT 60"),
-            "alerts": MONITOR.rows("SELECT * FROM alerts ORDER BY ts DESC, id DESC LIMIT 60"), "signals": SIGNALS}
+@app.post("/api/transactions")
+def add_transaction(p: Payment):
+    """A bank system would push each payment here."""
+    return C.payment(p.sender.upper(), p.receiver.upper(), p.amount, p.new_account)
+
+
+@app.post("/api/inject-fraud")
+def inject(region: str = ""):
+    C.inject_fraud(pick(region))
+    return {"ok": True}
+
+
+def build_report(day, region):
+    day, region = day or day_of(time.time()), pick(region)
+    parts = C.gather("report", day, only=region)
+    alerts = sorted((a for p in parts.values() for a in p["alerts"]), key=lambda a: -a["ts"])
+    flagged = {a["uid"]: a for a in alerts}
+    real = {a["uid"] for a in alerts if a["truth"]}
+    hourly = [[0, 0] for _ in range(24)]
+    for uid, a in flagged.items():
+        hourly[time.gmtime(a["ts"] + 19800).tm_hour][0 if uid in real else 1] += 1
+    days = {}
+    for p in parts.values():
+        for d in p["days"]:
+            x = days.setdefault(d["day"], {"total": 0, "flagged": set(), "fraud": set()})
+            x["total"] += d["total"]
+            x["flagged"].update(d["flagged"])
+            x["fraud"].update(d["fraud"])
+    return {"day": day, "total": sum(p["total"] for p in parts.values()), "flagged": len(flagged), "fraud": len(real),
+            "false_alarms": len(flagged) - len(real), "confirmed": sum(a["verdict"] == "fraud" for a in alerts),
+            "cleared": sum(a["verdict"] == "false" for a in alerts),
+            "by_signal": {s: sum(s in a["signals"] for a in alerts) for s in SIGNALS}, "hourly": hourly,
+            "days": [{"day": k, "flagged": len(v["flagged"]), "fraud": len(v["fraud"])} for k, v in sorted(days.items())][-7:],
+            "alerts": alerts, "signals": SIGNALS}
 
 
 @app.get("/api/report")
-def report(day: str = ""):
-    return {**MONITOR.report(day or day_of(time.time())), "signals": SIGNALS}
+def report(day: str = "", region: str = ""):
+    return build_report(day, region)
 
 
 @app.get("/api/report.csv")
-def report_csv(day: str = ""):
-    r = MONITOR.report(day or day_of(time.time()))
+def report_csv(day: str = "", region: str = ""):
     out = io.StringIO()
     w = csv.writer(out)
-    w.writerow(["alert_id", "time_ist", "flagged_account", "from", "to", "amount", "patterns", "severity", "ai_score", "analyst_verdict", "simulation_answer"])
-    for a in r["alerts"]:
-        w.writerow([a["id"], time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(a["ts"] + 19800)), a["account"], a["src"], a["dst"],
-                    a["amount"], "|".join(a["signals"]), a["severity"], a["score"], a["verdict"] or "pending",
+    w.writerow(["alert_id", "region", "time_ist", "flagged_account", "from", "to", "amount", "patterns", "severity", "ai_score", "analyst_verdict", "simulation_answer"])
+    for a in build_report(day, region)["alerts"]:
+        w.writerow([a["id"], a["region"], time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(a["ts"] + 19800)), a["account"], a["src"],
+                    a["dst"], a["amount"], "|".join(a["signals"]), a["severity"], a["score"], a["verdict"] or "pending",
                     "fraud" if a["truth"] else "genuine"])
     return Response(out.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": "attachment; filename=chakravyuh_report.csv"})
 
 
-@app.get("/api/alerts/{alert_id}/graph")
-def alert_graph(alert_id: int):
-    g = MONITOR.graph(alert_id)
-    if not g:
-        raise HTTPException(404, "Unknown alert")
-    return g
+@app.get("/api/alerts/{gid}/graph")
+def alert_graph(gid: str):
+    region, number = split_alert_id(gid)
+    a = C.gather("alert", number, only=region).get(region)
+    if not a:
+        raise HTTPException(404, "Alert not available")
+    txs = {t["uid"]: t for rows in C.gather("around", a["ts"]).values() for t in rows}
+    keep, nodes = {}, {a["account"]}
+    for _ in range(2):  # two hops around the flagged account
+        for t in sorted(txs.values(), key=lambda t: t["ts"]):
+            if {t["src"], t["dst"]} & (nodes - {"ATM"}):
+                keep[t["uid"]] = t
+        nodes |= {x for t in keep.values() for x in (t["src"], t["dst"])}
+    return {"alert": a, "edges": list(keep.values())[:30]}
 
 
-@app.post("/api/alerts/{alert_id}/verdict")
-def set_verdict(alert_id: int, v: Verdict):
-    with MONITOR.lock:
-        MONITOR.db.execute("UPDATE alerts SET verdict=? WHERE id=?", (v.verdict, alert_id))
-        MONITOR.db.commit()
+@app.post("/api/alerts/{gid}/verdict")
+def set_verdict(gid: str, v: Verdict):
+    region, number = split_alert_id(gid)
+    try:
+        C.nodes[region].call("verdict", number, v.verdict)
+    except OSError:
+        raise HTTPException(503, "Region server is offline")
     return {"ok": True}
-
-
-@app.get("/monitor")
-def monitor_page():
-    return FileResponse(STATIC / "monitor.html")
 
 
 @app.get("/api/scenarios")
@@ -138,7 +245,8 @@ def case(case_id: str, freeze: str = ""):
 
 
 @app.get("/")
-def index():
+@app.get("/monitor")
+def home():
     return FileResponse(STATIC / "monitor.html")
 
 
