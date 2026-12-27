@@ -50,7 +50,7 @@ python -m uvicorn app.main:app
 ```
 Open http://127.0.0.1:8000 (do not use `--reload`). The state servers use ports 8101-8104.
 Data is stored in `data_ncr/`; delete it to start fresh. The seven-day history on first run is simulated.
-On a small free host set `CHAKRAVYUH_SINGLE=1` and `CHAKRAVYUH_PASSWORD` (server stop is then only simulated).
+On a small free host set `CHAKRAVYUH_SINGLE=1` (server stop is then only simulated).
 
 Tests: `python -m pip install pytest httpx` then `python -m pytest`
 
@@ -66,9 +66,17 @@ Payments from another computer are accepted only with a key: set `CHAKRAVYUH_KEY
 **Check Excel** tab. Columns: Time, From Account, To Account, Amount. Optional: From/To Age Days and
 From/To Inactive Days (without them the new/dormant pattern cannot be detected).
 
+## Put it online (Render, free plan)
+1. Push to GitHub, then on render.com create a **Web Service** from the repo.
+2. Build: `pip install -r requirements.txt`
+3. Start: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
+4. Environment variables: `CHAKRAVYUH_SINGLE=1`
+
 ## Security
+**When this goes to market, we will secure it with password login.** This demo has none, so judges can open it directly.
+
 - By default only this computer can open the site
-- To allow others (same Wi-Fi or a host like Render) set `CHAKRAVYUH_PASSWORD`; the browser then asks to sign in
+- There is no login. A hosted link (Render, or `CHAKRAVYUH_PUBLIC=1`) is open to anyone who has it, including hold, verdict and server buttons
 - Requests coming from other websites are blocked; state servers accept only the central server's secret token
 - Upload size and unpacked size are limited
 - Still missing for real use: HTTPS, individual user accounts and roles, rate limiting, encrypted database

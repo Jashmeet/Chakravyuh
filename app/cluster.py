@@ -187,8 +187,10 @@ class Cluster:
 
     def set_hold(self, acc, on):
         home = self.nodes[state_of(region_of(acc))]
-        home.call("hold", acc, on)
+        if not home.call("hold", acc, on):
+            return False
         (self.held.add if on else self.held.discard)(acc)
+        return True
 
     def close(self):
         for n in self.nodes.values():

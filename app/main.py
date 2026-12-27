@@ -176,9 +176,11 @@ def account(acc: str):
 @app.post("/api/account/{acc}/hold")
 def hold(acc: str, on: bool = True):
     try:
-        C.set_hold(acc.upper(), on)
+        found = C.set_hold(acc.upper(), on)
     except (OSError, KeyError):
         raise HTTPException(503, "Server is offline or account unknown")
+    if not found:
+        raise HTTPException(404, "Account not found")
     return {"held": on}
 
 
@@ -194,6 +196,10 @@ def node_power(server: str, action: str):
 def add_transaction(p: Payment):
     """A bank system pushes each payment here."""
     src, dst = p.sender.upper(), p.receiver.upper()
+    if src == "ATM":
+        raise HTTPException(400, "ATM cannot send a payment")
+    if src == dst:
+        raise HTTPException(400, "Sender and receiver must be different")
     if all(a == "ATM" or is_outside(a) for a in (src, dst)):
         raise HTTPException(400, "Neither account belongs to this network")
     return C.payment(src, dst, p.amount, p.new_account, p.source.strip())
@@ -277,9 +283,11 @@ def alert_graph(gid: str):
 def set_verdict(gid: str, v: Verdict):
     state, number = split_alert_id(gid)
     try:
-        C.nodes[state].call("verdict", number, v.verdict)
+        found = C.nodes[state].call("verdict", number, v.verdict)
     except OSError:
         raise HTTPException(503, "State server is offline")
+    if not found:
+        raise HTTPException(404, "Unknown alert")
     return {"ok": True}
 
 

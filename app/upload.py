@@ -69,7 +69,7 @@ def analyse(data, name, model):
             when = _when(cell(row, "time"))
             src, dst = (str(cell(row, k) or "").strip().upper() for k in ("src", "dst"))
             amount = round(float(str(cell(row, "amount")).replace(",", "").replace("₹", "")))
-            if not src or not dst or not 0 < amount <= 10**10:
+            if not src or not dst or src == dst or src == "ATM" or not 0 < amount <= 10**10:
                 raise ValueError
             for acc, side in ((src, "src"), (dst, "dst")):
                 if acc != "ATM":

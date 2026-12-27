@@ -1,8 +1,6 @@
-"""Who may use the site.
-- No CHAKRAVYUH_PASSWORD: only this computer can open it.
-- With CHAKRAVYUH_PASSWORD: everyone must sign in (any user name).
-- Bank feed (POST /api/transactions): other computers need CHAKRAVYUH_KEY."""
-import base64
+"""Who may use the site. There is no login.
+- On this computer only, unless hosted on Render or CHAKRAVYUH_PUBLIC=1.
+- Bank feed (POST /api/transactions): other computers need CHAKRAVYUH_KEY on a local install."""
 import hmac
 import os
 from urllib.parse import urlsplit
@@ -31,17 +29,10 @@ def refuse(request):
             return None if same(request.headers.get("x-api-key", ""), key) else PlainTextResponse("Wrong API key", 401)
         return None if local else PlainTextResponse("Set CHAKRAVYUH_KEY to accept payments from other computers", 403)
 
-    password = os.getenv("CHAKRAVYUH_PASSWORD", "")
-    if password:
-        try:
-            kind, value = request.headers.get("authorization", "").split(" ", 1)
-            given = base64.b64decode(value).decode().split(":", 1)[1]
-            if kind.lower() == "basic" and same(given, password):
-                return None
-        except (ValueError, IndexError):
-            pass
-        return PlainTextResponse("Sign in required", 401, {"WWW-Authenticate": 'Basic realm="Chakravyuh"'})
+    # a hosted link (Render) is open to everyone who has it; there is no login
+    if os.getenv("CHAKRAVYUH_PUBLIC") == "1" or os.getenv("RENDER"):
+        return None
     # checking the Host name stops other websites from reaching us through DNS tricks
     if local and (urlsplit("//" + host).hostname or "") in LOCAL_NAMES:
         return None
-    return PlainTextResponse("Only this computer may open the site. Set CHAKRAVYUH_PASSWORD to allow others.", 403)
+    return PlainTextResponse("Only this computer may open the site. Set CHAKRAVYUH_PUBLIC=1 to allow others.", 403)
