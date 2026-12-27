@@ -1,6 +1,7 @@
 import asyncio
 import csv
 import io
+import threading
 import time
 from collections import Counter
 from contextlib import asynccontextmanager
@@ -18,27 +19,27 @@ from .regions import CONS, DISTRICTS, STATES, children, is_outside, name_of, pla
 from .security import refuse
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
-C: Cluster  # created at startup
+
+
+C: Cluster | None = None  # built on the first API call, so the page itself opens at once
+BUILD = threading.Lock()
+last_tick = 0.0
+
+
+def cluster():
+    global C
+    with BUILD:
+        if C is None:
+            C = Cluster()
 
 
 @asynccontextmanager
 async def lifespan(_):
-    global C
-    C = await asyncio.to_thread(Cluster)
-
-    async def stream():
-        while True:
-            try:
-                await asyncio.to_thread(C.tick)
-            except Exception as err:  # keep the stream alive
-                print("stream error:", err)
-            await asyncio.sleep(1)
-    task = asyncio.create_task(stream())
     try:
         yield
     finally:
-        task.cancel()
-        C.close()
+        if C:
+            C.close()
 
 
 app = FastAPI(title="Chakravyuh", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -50,9 +51,14 @@ async def guard(request: Request, call_next):
     denied = refuse(request)
     if denied:
         return denied
+    if request.url.path.startswith("/api/") and C is None:
+        await asyncio.to_thread(cluster)
     response = await call_next(request)
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Content-Security-Policy"] = ("default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+                                                   "font-src https://fonts.gstatic.com; img-src 'self' data:; frame-ancestors 'none'")
     return response
 
 
@@ -92,6 +98,19 @@ def split_alert_id(gid):
 
 def label(alert):
     return {**alert, "place": place_of(alert["account"])}
+
+
+@app.post("/api/sim")
+def simulate():
+    """One step of fake traffic. The browser calls this every second while the simulation is on."""
+    global last_tick
+    with BUILD:
+        now = time.time()
+        if now - last_tick < .9:  # many visitors must not speed it up
+            return {"ok": True}
+        attack, last_tick = now - last_tick > 10, now  # a fresh start shows a fraud at once
+    C.tick(attack)
+    return {"ok": True}
 
 
 @app.get("/api/geo")
@@ -176,11 +195,9 @@ def account(acc: str):
 @app.post("/api/account/{acc}/hold")
 def hold(acc: str, on: bool = True):
     try:
-        found = C.set_hold(acc.upper(), on)
+        C.set_hold(acc.upper(), on)
     except (OSError, KeyError):
         raise HTTPException(503, "Server is offline or account unknown")
-    if not found:
-        raise HTTPException(404, "Account not found")
     return {"held": on}
 
 
@@ -189,6 +206,8 @@ def node_power(server: str, action: str):
     if server not in STATES or action not in ("start", "stop"):
         raise HTTPException(404)
     getattr(C.nodes[server], action)()
+    if action == "start":
+        C.flush()
     return {"ok": True}
 
 
@@ -196,12 +215,10 @@ def node_power(server: str, action: str):
 def add_transaction(p: Payment):
     """A bank system pushes each payment here."""
     src, dst = p.sender.upper(), p.receiver.upper()
-    if src == "ATM":
-        raise HTTPException(400, "ATM cannot send a payment")
-    if src == dst:
-        raise HTTPException(400, "Sender and receiver must be different")
     if all(a == "ATM" or is_outside(a) for a in (src, dst)):
         raise HTTPException(400, "Neither account belongs to this network")
+    if src == dst or src == "ATM":
+        raise HTTPException(400, "Invalid sender or receiver")
     return C.payment(src, dst, p.amount, p.new_account, p.source.strip())
 
 

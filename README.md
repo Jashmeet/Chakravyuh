@@ -50,7 +50,7 @@ python -m uvicorn app.main:app
 ```
 Open http://127.0.0.1:8000 (do not use `--reload`). The state servers use ports 8101-8104.
 Data is stored in `data_ncr/`; delete it to start fresh. The seven-day history on first run is simulated.
-On a small free host set `CHAKRAVYUH_SINGLE=1` (server stop is then only simulated).
+On a small free host set `CHAKRAVYUH_SINGLE=1` and `CHAKRAVYUH_PASSWORD` (server stop is then only simulated).
 
 Tests: `python -m pip install pytest httpx` then `python -m pytest`
 
@@ -66,17 +66,9 @@ Payments from another computer are accepted only with a key: set `CHAKRAVYUH_KEY
 **Check Excel** tab. Columns: Time, From Account, To Account, Amount. Optional: From/To Age Days and
 From/To Inactive Days (without them the new/dormant pattern cannot be detected).
 
-## Put it online (Render, free plan)
-1. Push to GitHub, then on render.com create a **Web Service** from the repo.
-2. Build: `pip install -r requirements.txt`
-3. Start: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
-4. Environment variables: `CHAKRAVYUH_SINGLE=1`
-
 ## Security
-**When this goes to market, we will secure it with password login.** This demo has none, so judges can open it directly.
-
 - By default only this computer can open the site
-- There is no login. A hosted link (Render, or `CHAKRAVYUH_PUBLIC=1`) is open to anyone who has it, including hold, verdict and server buttons
+- To allow others (same Wi-Fi or a host like Render) set `CHAKRAVYUH_PASSWORD`; the browser then asks to sign in
 - Requests coming from other websites are blocked; state servers accept only the central server's secret token
 - Upload size and unpacked size are limited
 - Still missing for real use: HTTPS, individual user accounts and roles, rate limiting, encrypted database
@@ -106,4 +98,43 @@ some Delhi seats in the 13 new districts is approximate. Verify against official
 - The waiting queue is held in memory and is lost if the main server stops.
 
 ## Related work
+RBI Innovation Hub's MuleHunter.AI works on mule-account detection.## Put it online (Vercel)
+Push to GitHub, import the repo on vercel.com and press **Deploy**. No settings are needed.
+Then open the site and press **Start live simulation**.
+Data lives in temporary storage and resets when the server restarts.
+
+## Security
+- A hosted demo is open to anyone with the link. Set `CHAKRAVYUH_PASSWORD` to require sign-in
+- The bank feed from another computer needs `CHAKRAVYUH_KEY`
+- Rate limits, input validation, upload limits and security headers are in place
+- Still missing for real use: individual accounts and roles, a shared database, shared rate limiting
+
+## Geography note
+District grouping follows the NCR district list, using the older Alwar and Bharatpur boundaries. Placement of
+some Delhi seats in the 13 new districts is approximate. Verify against official records before real use.
+
+## Project files
+| File | What it does |
+|---|---|
+| `app/live.py` | the four patterns, model training, traffic simulator |
+| `app/node.py` | one state server |
+| `app/cluster.py` | switch, routing, queueing, server control |
+| `app/regions.py` | NCR geography and synthetic customers |
+| `app/security.py` | who may access the site |
+| `app/upload.py` | Excel/CSV check |
+| `app/main.py` | API |
+| `static/` | interface (HTML, CSS, JavaScript) |
+
+**Stack:** Python, FastAPI, scikit-learn, SQLite, HTML Canvas.
+
+## Limitations
+- The model is trained on data we generated, so it does not show real-world accuracy.
+- The patterns can be avoided (for example by waiting longer) and can flag genuine payments.
+- A real deployment needs the bank's account and branch data, login, HTTPS, security audit and legal approval.
+- The waiting queue is held in memory and is lost if the main server stops.
+
+## Related work
 RBI Innovation Hub's MuleHunter.AI works on mule-account detection.
+
+## About the data
+We do not have real bank data yet, so for now Chakravyuh runs on fake (simulated) data.

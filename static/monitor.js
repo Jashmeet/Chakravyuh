@@ -295,4 +295,4 @@ $("pause").onclick = () => { paused = !paused; $("pause").textContent = paused ?
 $("close").onclick = () => $("modal").close();
 $("day").onchange = daily;
 $("print").onclick = () => print();
-(async function loop() { try { if (!document.hidden) await refresh(); } catch { $("msg").textContent = "Server not reachable. Is the terminal still running?"; $("msg").dataset.lost = 1; } setTimeout(loop, page === "daily" ? 5000 : 1000); })();
+(async function loop() { try { if (!document.hidden) await refresh(); } catch { $("msg").textContent = "Server not reachable. Retrying…"; $("msg").dataset.lost = 1; } setTimeout(loop, page === "daily" ? 5000 : 1000); })();

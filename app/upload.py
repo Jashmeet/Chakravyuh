@@ -26,7 +26,7 @@ def _table(data, name):
         if sum(f.file_size for f in zipfile.ZipFile(io.BytesIO(data)).infolist()) > 50_000_000:
             raise ValueError  # a small file that unpacks into a huge one
         sheet = load_workbook(io.BytesIO(data), read_only=True, data_only=True).worksheets[0]
-        return [list(r) for r in sheet.iter_rows(values_only=True, max_row=5002)]
+        return [list(r) for r in sheet.iter_rows(values_only=True, max_row=2002)]
     except Exception:
         raise ValueError("Could not read the file. Upload a normal .xlsx or .csv sheet.")
 
@@ -49,8 +49,8 @@ def analyse(data, name, model):
     table = _table(data, name)
     if len(table) < 2:
         raise ValueError("The sheet has no payments")
-    if len(table) > 5001:
-        raise ValueError("Use at most 5000 payments per sheet")
+    if len(table) > 2001:
+        raise ValueError("Use at most 2000 payments per sheet")
     header = [str(h or "").strip().lower() for h in table[0]]
     col = {key: header.index(n) for key, options in NAMES.items() for n in options if n in header}
     missing = [k for k in ("time", "src", "dst", "amount") if k not in col]
@@ -69,7 +69,7 @@ def analyse(data, name, model):
             when = _when(cell(row, "time"))
             src, dst = (str(cell(row, k) or "").strip().upper() for k in ("src", "dst"))
             amount = round(float(str(cell(row, "amount")).replace(",", "").replace("₹", "")))
-            if not src or not dst or src == dst or src == "ATM" or not 0 < amount <= 10**10:
+            if not src or not dst or not 0 < amount <= 10**10:
                 raise ValueError
             for acc, side in ((src, "src"), (dst, "dst")):
                 if acc != "ATM":

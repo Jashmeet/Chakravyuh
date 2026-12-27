@@ -61,7 +61,7 @@ class RegionNode:
             for t in batch:
                 for acc, p in t["profiles"].items():  # only this state's customers are analysed
                     if self.mine(region_of(acc)):
-                        self.det.profiles.setdefault(acc, p)  # what we already know wins
+                        p = self.det.profiles.setdefault(acc, p)  # stored profile wins
                         self.db.execute("INSERT OR IGNORE INTO people(id,age,idle) VALUES(?,?,?)", (acc, p["age"], p["idle"]))
                 sc, dc = region_of(t["src"]), region_of(t["dst"])
                 day = day_of(t["ts"])
@@ -166,7 +166,7 @@ class RegionNode:
         with self.lock:
             found = self.db.execute("UPDATE people SET held=? WHERE id=?", (int(on), acc)).rowcount
             self.db.commit()
-            return bool(found)
+            return found > 0
 
     def held(self):
         return [r["id"] for r in self.rows("SELECT id FROM people WHERE held=1")]
@@ -182,7 +182,7 @@ class RegionNode:
         with self.lock:
             found = self.db.execute("UPDATE alerts SET verdict=? WHERE id=?", (verdict, number)).rowcount
             self.db.commit()
-            return bool(found)
+            return found > 0
 
 
 # ---- this state running as its own server ----

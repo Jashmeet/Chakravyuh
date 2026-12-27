@@ -16,8 +16,9 @@ from .node import RegionNode
 from .regions import STATES, region_of, state_of
 from datetime import datetime
 
-DATA = os.getenv("CHAKRAVYUH_DATA", "data_ncr")
-SINGLE = os.getenv("CHAKRAVYUH_SINGLE") == "1"  # one process, for small free hosting
+HOSTED = bool(os.getenv("VERCEL"))  # only /tmp is writable there
+DATA = os.getenv("CHAKRAVYUH_DATA", "/tmp/data_ncr" if HOSTED else "data_ncr")
+SINGLE = HOSTED or os.getenv("CHAKRAVYUH_SINGLE") == "1"  # one process, for small free hosting
 PORTS = {state: 8101 + i for i, state in enumerate(STATES)}
 TOKEN = secrets.token_hex(16)  # only this server may talk to the state servers
 
@@ -150,14 +151,14 @@ class Cluster:
                 raise RuntimeError("Could not load history into the region servers")
             self.flush()
 
-    def tick(self):
+    def tick(self, attack=False):
         with self.lock:
             now, rng = time.time(), self.world.rng
             steps = []
             live_bank = now - self.source_seen < 60  # pause the simulator while a bank is sending
             for _ in range(0 if live_bank else rng.choice([2, 3, 4, 5])):
                 steps += self.world.normal_tx()
-            if not live_bank and rng.random() < .08:
+            if not live_bank and (attack or rng.random() < .08):
                 steps += self.world.fraud()
             self.queue += [(now + d, a, b, m) for d, a, b, m in steps]
             due = sorted(e for e in self.queue if e[0] <= now)
@@ -178,7 +179,7 @@ class Cluster:
                 return {"status": "blocked", "alerts_raised": 0}
             for acc in (src, dst):
                 if acc != "ATM" and acc not in self.world.profiles:
-                    self.world.profiles[acc] = {"age": 5 if new_account and acc == dst else 700, "idle": 1}
+                    self.world.profiles[acc] = {"age": 5, "idle": 1}
             msg = self.message(time.time(), src, dst, amount)
             msg["known"] = not source  # no answer key for data from outside
             self.route(msg)
@@ -188,9 +189,8 @@ class Cluster:
     def set_hold(self, acc, on):
         home = self.nodes[state_of(region_of(acc))]
         if not home.call("hold", acc, on):
-            return False
+            raise KeyError(acc)
         (self.held.add if on else self.held.discard)(acc)
-        return True
 
     def close(self):
         for n in self.nodes.values():
