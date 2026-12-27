@@ -3,22 +3,24 @@ const inr = n => "₹" + Math.round(n).toLocaleString("en-IN");
 const time = ts => new Date(ts * 1000).toLocaleTimeString("en-GB", { timeZone: "Asia/Kolkata" });
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const acc = id => id === "ATM" ? "ATM" : `<a class="acc" data-acc="${esc(id)}" tabindex="0">${esc(id)}</a>`;
-let names = {}, page = "live", paused = false, region = "", state = null, open = "", version = 0;
+let names = {}, page = "live", paused = false, region = "", geo = null, state = null, open = "", version = 0;
 
 function set(id, html) { if ($(id).dataset.h !== html) { $(id).innerHTML = html; $(id).dataset.h = html; } }
 const get = async url => { const r = await fetch(url); if (!r.ok) throw new Error((await r.json()).detail || r.status); return r.json(); };
 const post = (url, body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
 const chips = a => a.signals.map(s => `<span class="chip" title="${names[s]}">${s.replace("_", " ")}</span>`).join("");
-const rname = id => state?.regions.find(r => r.id === id)?.name || "ATM";
+const stateOf = con => geo.districts[geo.cons[con].district].state;
+const serverOf = key => !key ? "" : geo.states[key] ? key : geo.districts[key] ? geo.districts[key].state : stateOf(key);
 
 async function refresh() {
   if (page === "daily") return daily();
   if (page === "excel") return;
-  const asked = version, d = await get("/api/state?region=" + region);
+  geo ||= await get("/api/geo");
+  const asked = version, d = await get("/api/state?scope=" + region);
   if (asked !== version) return; // region changed while loading
   state = d; names = d.signals;
   for (const k in d.stats) $(k).textContent = d.stats[k].toLocaleString("en-IN");
-  $("online").textContent = `${d.regions.filter(r => r.online).length}/${d.regions.length}`;
+  $("online").textContent = `${d.servers.filter(r => r.online).length}/${d.servers.length}`;
   $("msg").dataset.lost && ($("msg").textContent = "", delete $("msg").dataset.lost);
   network(d);
   where(d);
@@ -47,7 +49,7 @@ const txRow = t => el("div", "tx" + (t.flagged ? " hot" : ""), `<time>${time(t.t
 function alertCard(a) {
   const card = el("article", "case " + a.severity, `<button class="sum" aria-expanded="false">
       <span class="sev">${a.severity}</span>
-      <span class="main"><strong>${esc(a.account)}</strong><small>${rname(a.region)} · ${time(a.ts)}</small></span>
+      <span class="main"><strong>${esc(a.account)}</strong><small>${esc(a.place)} · ${time(a.ts)}</small></span>
       <b>${inr(a.amount)}</b><span class="caret">⌄</span></button>
     <div class="why"><h3>Why is this suspected?</h3>
       <ol>${a.reasons.map((r, i) => `<li><em>${esc(names[a.signals[i]])}</em>${esc(r)}</li>`).join("")}</ol>
@@ -66,22 +68,39 @@ let spots = {}, pulses = [], seen = null;
 function network(d) {
   const box = $("net"), W = box.clientWidth, H = box.clientHeight, ratio = devicePixelRatio || 1;
   if (wire.width !== Math.round(W * ratio) || wire.height !== Math.round(H * ratio)) { wire.width = W * ratio; wire.height = H * ratio; }
-  for (const r of d.regions) {
-    spots[r.id] = { x: r.x, y: r.y, online: r.online };
-    let b = box.querySelector(`[data-region="${r.id}"]`);
-    if (!b) { b = el("button", "server", ""); b.type = "button"; b.dataset.region = r.id; b.style.left = r.x * 100 + "%"; b.style.top = r.y * 100 + "%"; box.append(b); }
-    b.classList.toggle("off", !r.online); b.classList.toggle("on", region === r.id);
-    const html = `<strong>${r.name}</strong><small>${r.online ? `${r.tx.toLocaleString("en-IN")} tx · <em>${r.suspected}</em>` : `OFFLINE · ${r.queued} queued`}</small>`;
-    if (b.dataset.h !== html) { b.innerHTML = html; b.dataset.h = html; }
+  if (box.dataset.scope !== d.boxes.map(b => b.id).join()) {
+    box.querySelectorAll(".server, .far").forEach(n => n.remove());
+    box.dataset.scope = d.boxes.map(b => b.id).join();
+    spots = {}; pulses = [];
   }
-  for (const [key, x, y, text] of [["india", .09, .80, "Rest of India"], ["abroad", .91, .80, "Abroad"]]) {
+  const top = Math.ceil(d.boxes.length / 2), narrow = W < 700;
+  box.classList.toggle("many", d.boxes.length > 8);
+  d.boxes.forEach((r, i) => {
+    const upper = i < top, n = upper ? top : d.boxes.length - top, k = upper ? i : i - top;
+    const x = (k + .5) / n, y = (upper ? .17 : .83) + (!narrow && n <= 4 && (k === 0 || k === n - 1) ? (upper ? .1 : -.1) : 0) + (n > 4 && k % 2 ? (upper ? .09 : -.09) : 0);
+    spots[r.id] = { x, y, online: r.online };
+    let b = box.querySelector(`[data-area="${r.id}"]`);
+    if (!b) { b = el("button", "server", ""); b.type = "button"; b.dataset.area = r.id; box.append(b); }
+    b.style.left = x * 100 + "%"; b.style.top = y * 100 + "%";
+    b.classList.toggle("off", !r.online); b.classList.toggle("on", region === r.id);
+    const html = `<strong>${esc(r.name)}</strong><small>${r.online ? `${r.tx.toLocaleString("en-IN")} tx · <em>${r.suspected}</em>` : `OFFLINE · ${r.queued} queued`}</small>`;
+    if (b.dataset.h !== html) { b.innerHTML = html; b.dataset.h = html; b.title = r.name; }
+  });
+  const far = [["india", .08, .5, "Rest of India"], ["abroad", .92, .5, "Abroad"]];
+  if (region) far.push(["ncr", .25, .5, "Rest of NCR"]);
+  for (const [key, x, y, text] of far) {
     spots[key] = { x, y, online: true };
     if (!box.querySelector(`.far.${key}`)) { const f = el("div", "far " + key, text); f.style.left = x * 100 + "%"; f.style.top = y * 100 + "%"; box.append(f); }
   }
-  const end = id => id.startsWith("IN") ? "india" : id.startsWith("GL") ? "abroad" : null;
+  // where a payment starts or ends on this map
+  const end = (con, id) => {
+    if (!con) return id.startsWith("IN") ? "india" : id.startsWith("GL") ? "abroad" : null;
+    const key = !region ? stateOf(con) : geo.states[region] ? geo.cons[con].district : con;
+    return spots[key] ? key : "ncr";
+  };
   const fresh = seen ? d.flow.filter(t => !seen.has(t.uid)) : [];
   seen = new Set(d.flow.map(t => t.uid));
-  fresh.forEach((t, i) => pulses.push({ a: t.from_region || end(t.src), z: t.to_region || end(t.dst), hot: t.flagged, start: performance.now() + i * 120 }));
+  fresh.forEach((t, i) => pulses.push({ a: end(t.from_con, t.src), z: end(t.to_con, t.dst), hot: t.flagged, start: performance.now() + i * 120 }));
 }
 function draw(now) {
   const W = wire.clientWidth, H = wire.clientHeight, ratio = devicePixelRatio || 1;
@@ -112,7 +131,7 @@ requestAnimationFrame(draw);
 
 // ---------- where the money goes ----------
 function where(d) {
-  const from = region ? rname(region) : d.district;
+  const from = d.name;
   $("flowsum").innerHTML = `<b>${d.sent.toLocaleString("en-IN")}</b> payments sent from ${esc(from)} today`;
   set("flowlist", d.places.map(([p, n]) => `<div><span>${esc(p)}</span><b>${n}</b></div>`).join("") || `<p class="muted">No payments yet.</p>`);
   set("source", d.source ? `<i class="on"></i><span><small>Connected bank server</small>${esc(d.source)}</span>` : `<i></i><span><small>Data source</small>Demo simulator</span>`);
@@ -145,17 +164,26 @@ $("udl").onclick = () => {
 
 // ---------- region scope and search ----------
 function choose(id) {
-  region = region === id ? "" : id; version++;
+  region = id; version++;
   $("stream").innerHTML = ""; $("alerts").innerHTML = ""; seen = null;
   refresh();
 }
+// NCR > state > district > constituency
 function scope(d) {
-  const r = d.regions.find(x => x.id === region);
-  set("crumbs", `<a data-all tabindex="0">${d.district} district</a> › <b>${r ? r.name + " constituency" : "all 7 constituencies"}</b>`);
-  $("streamTitle").textContent = r ? `From or to ${r.name}` : "All transactions";
-  $("suspectTitle").textContent = r ? `Suspected in ${r.name}` : "Suspected transactions";
-  $("power").hidden = !r;
-  if (r) { $("power").textContent = r.online ? `⏻ Stop ${r.name} server` : `⏻ Start ${r.name} server`; $("power").className = r.online ? "" : "down"; }
+  const path = [["", "Delhi NCR"]];
+  if (region) {
+    const con = geo.cons[region], did = con ? con.district : geo.districts[region] ? region : null;
+    const sid = serverOf(region);
+    path.push([sid, geo.states[sid]]);
+    if (did) path.push([did, geo.districts[did].name + " district"]);
+    if (con) path.push([region, con.name]);
+  }
+  set("crumbs", path.map(([id, name], i) => i === path.length - 1 ? `<b>${esc(name)}</b>` : `<a data-go="${id}" tabindex="0">${esc(name)}</a>`).join(" › "));
+  $("streamTitle").textContent = region ? `From or to ${d.name}` : "All transactions";
+  $("suspectTitle").textContent = region ? `Suspected in ${d.name}` : "Suspected transactions";
+  const server = d.servers.find(x => x.id === serverOf(region));
+  $("power").hidden = !server;
+  if (server) { $("power").textContent = server.online ? `⏻ Stop ${server.name} server` : `⏻ Start ${server.name} server`; $("power").className = server.online ? "" : "down"; }
 }
 let typing;
 async function search() {
@@ -163,9 +191,8 @@ async function search() {
   if (!q) return set("results", "");
   const d = await get("/api/search?q=" + encodeURIComponent(q));
   if (q !== $("q").value.trim()) return;
-  set("results", (d.district ? `<button data-go="all"><strong>${d.district}</strong><small>District · ${d.regions.length} constituencies</small></button>` : "")
-    + d.regions.map(r => `<button data-go="${r.id}" class="${d.district ? "sub" : ""}"><strong>${r.name}</strong><small>Constituency server</small></button>`).join("")
-    + d.accounts.map(a => `<button data-acc="${esc(a.id)}"><strong>${esc(a.name)}</strong><small>${esc(a.id)} · ${rname(a.region)}</small></button>`).join("")
+  set("results", d.areas.map(a => `<button data-go="${a.id}" class="${a.sub ? "sub" : ""}"><strong>${esc(a.name)}</strong><small>${esc(a.kind)}</small></button>`).join("")
+    + d.accounts.map(a => `<button data-acc="${esc(a.id)}"><strong>${esc(a.name)}</strong><small>${esc(a.id)} · ${esc(a.place)}</small></button>`).join("")
     || `<p class="muted">Nothing found</p>`);
 }
 $("q").oninput = () => { clearTimeout(typing); typing = setTimeout(search, 200); };
@@ -182,7 +209,7 @@ async function account(id) {
 }
 function render(a) {
   if (open !== a.id) return;
-  if (a.outside) { $("drawer").innerHTML = `<div class="dh"><div><h2>${esc(a.id)}</h2><p class="muted">${esc(a.outside)}</p></div><button data-shut aria-label="Close">✕</button></div><div class="verdict held">Account outside Meerut</div><p class="muted">Full profile is not available: it is not a customer of this district.</p>`; return; }
+  if (a.outside) { $("drawer").innerHTML = `<div class="dh"><div><h2>${esc(a.id)}</h2><p class="muted">${esc(a.outside)}</p></div><button data-shut aria-label="Close">✕</button></div><div class="verdict held">Account outside NCR</div><p class="muted">Full profile is not available: it is not a customer of this network.</p>`; return; }
   names = a.signals;
   const risk = a.alerts.length ? Math.max(...a.alerts.map(x => x.score)) : 0;
   const field = (k, v) => `<div><label>${k}</label><span>${esc(v)}</span></div>`;
@@ -204,10 +231,10 @@ function bars(id, W, H, labels, series, colors) {
 }
 
 async function daily() {
-  const day = $("day").value, r = await get(`/api/report?day=${day}&region=${region}`);
+  const day = $("day").value, r = await get(`/api/report?day=${day}&scope=${region}`);
   names = r.signals;
   if (!day) $("day").value = r.day;
-  $("csv").href = `/api/report.csv?day=${r.day}&region=${region}`;
+  $("csv").href = `/api/report.csv?day=${r.day}&scope=${region}`;
   [["dTotal", r.total], ["dFlag", r.flagged], ["dFraud", r.fraud], ["dFalse", r.false_alarms]].forEach(([i, v]) => $(i).textContent = v.toLocaleString("en-IN"));
   $("review").textContent = `Analyst review so far: ${r.confirmed} alerts confirmed as fraud, ${r.cleared} marked false alarm.`;
   bars("week", 600, 220, r.days.map(d => d.day.slice(5)), [r.days.map(d => d.flagged), r.days.map(d => d.fraud)], ["#ffb547", "#ff4d6a"]);
@@ -236,7 +263,7 @@ async function graph(id) {
 
 document.addEventListener("click", async e => {
   const t = sel => e.target.closest(sel);
-  const who = t("[data-acc]"), gb = t("[data-graph]"), v = t("[data-v]"), row = t("[data-alert]"), tab = t("[data-page]"), srv = t("[data-region]"), go = t("[data-go]"), hb = t("[data-hold]");
+  const who = t("[data-acc]"), gb = t("[data-graph]"), v = t("[data-v]"), row = t("[data-alert]"), tab = t("[data-page]"), srv = t("[data-area]"), go = t("[data-go]"), hb = t("[data-hold]");
   if (!t(".search")) set("results", "");
   if (!t("#flowbar")) $("flowbar").open = false;
   if (who) { set("results", ""); account(who.dataset.acc); }
@@ -248,9 +275,8 @@ document.addEventListener("click", async e => {
     if (v.closest(".acts")) v.closest(".acts").innerHTML = `<button data-graph="${v.dataset.id}">Money graph</button><span>${v.dataset.v === "fraud" ? "✅ Confirmed as fraud" : "⚪ Marked false alarm"}</span>`;
     refresh();
   }
-  else if (go) { set("results", ""); $("q").value = ""; const id = go.dataset.go === "all" ? "" : go.dataset.go; if (id !== region) choose(id || region); }
-  else if (srv) choose(srv.dataset.region);
-  else if (t("[data-all]")) { if (region) choose(region); }
+  else if (go) { set("results", ""); $("q").value = ""; choose(go.dataset.go); }
+  else if (srv) choose(srv.dataset.area);
   else if (row) graph(row.dataset.alert);
   else if (tab) {
     page = tab.dataset.page;
@@ -262,9 +288,9 @@ document.addEventListener("click", async e => {
 document.addEventListener("keydown", e => {
   if (e.key === "Escape") { $("flowbar").open = false; $("drawer").classList.remove("on"); open = ""; set("results", ""); }
   if (e.key === "/" && document.activeElement.tagName !== "INPUT") { e.preventDefault(); $("q").focus(); }
-  if (e.key === "Enter" && e.target.matches("a[data-acc],a[data-all]")) e.target.click();
+  if (e.key === "Enter" && e.target.matches("a[data-acc],a[data-go]")) e.target.click();
 });
-$("power").onclick = async () => { const r = state.regions.find(x => x.id === region); $("power").disabled = true; await post(`/api/nodes/${region}/${r.online ? "stop" : "start"}`); setTimeout(() => $("power").disabled = false, 3000); };
+$("power").onclick = async () => { const r = state.servers.find(x => x.id === serverOf(region)); $("power").disabled = true; await post(`/api/nodes/${r.id}/${r.online ? "stop" : "start"}`); setTimeout(() => $("power").disabled = false, 3000); };
 $("pause").onclick = () => { paused = !paused; $("pause").textContent = paused ? "Resume" : "Pause"; };
 $("close").onclick = () => $("modal").close();
 $("day").onchange = daily;

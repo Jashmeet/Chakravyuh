@@ -80,8 +80,8 @@ class World:
     def __init__(self, seed):
         self.rng = random.Random(seed)
         self.profiles, self.n = {}, 0
-        self.normal = [self.account("U", 200, 3000, 0, 20) for _ in range(300)]
-        self.shops = [self.account("SHOP", 400, 3000, 0, 1) for _ in range(6)]
+        self.normal = [self.account("U", 200, 3000, 0, 20) for _ in range(2200)]
+        self.shops = [self.account("SHOP", 400, 3000, 0, 1) for _ in range(30)]
         self.outside = ([self.account("IN", 200, 3000, 0, 20) for _ in range(160)]
                         + [self.account("GL", 200, 3000, 0, 20) for _ in range(60)])
         self.mules = set()

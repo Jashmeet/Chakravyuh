@@ -1,13 +1,12 @@
 import asyncio
 import csv
 import io
-import os
 import time
 from collections import Counter
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -15,7 +14,8 @@ from pydantic import BaseModel, Field
 from . import upload
 from .cluster import SINGLE, Cluster
 from .live import SIGNALS, day_of
-from .regions import DISTRICT, REGIONS, is_outside, place_of, region_of
+from .regions import CONS, DISTRICTS, STATES, children, is_outside, name_of, place_of, region_of, state_of
+from .security import refuse
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 C: Cluster  # created at startup
@@ -41,8 +41,19 @@ async def lifespan(_):
         C.close()
 
 
-app = FastAPI(title="Chakravyuh", lifespan=lifespan)
+app = FastAPI(title="Chakravyuh", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 ACCOUNT = "^[A-Za-z0-9_]+$"
+
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    denied = refuse(request)
+    if denied:
+        return denied
+    response = await call_next(request)
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 class Payment(BaseModel):
@@ -57,73 +68,109 @@ class Verdict(BaseModel):
     verdict: str = Field(pattern="^(fraud|false)$")
 
 
-def pick(region):
-    if region and region not in REGIONS:
-        raise HTTPException(404, "Unknown region")
-    return region or None
+def pick(scope):
+    if scope and scope not in STATES and scope not in DISTRICTS and scope not in CONS:
+        raise HTTPException(404, "Unknown area")
+    return scope
+
+
+def servers_for(scope):
+    """Which state servers hold data for this area."""
+    if not scope:
+        return list(STATES)
+    if scope in STATES:
+        return [scope]
+    return [DISTRICTS[scope][1] if scope in DISTRICTS else state_of(scope)]
 
 
 def split_alert_id(gid):
-    region, _, number = gid.rpartition("-")
-    if region not in REGIONS or not number.isdigit():
+    state, _, number = gid.rpartition("-")
+    if state not in STATES or not number.isdigit():
         raise HTTPException(404, "Unknown alert")
-    return region, int(number)
+    return state, int(number)
+
+
+def label(alert):
+    return {**alert, "place": place_of(alert["account"])}
+
+
+@app.get("/api/geo")
+def geo():
+    return {"states": STATES, "districts": {k: {"name": n, "state": s} for k, (n, s) in DISTRICTS.items()},
+            "cons": {k: {"name": n, "district": d} for k, (n, d) in CONS.items()}}
 
 
 @app.get("/api/state")
-def state(region: str = ""):
-    region, today = pick(region), day_of(time.time())
-    stats, recent = C.gather("stats", today), C.gather("recent", 60)
-    chosen = [region] if region else list(REGIONS)
-    merged = {}
-    for r in recent.values():
-        merged.update({t["uid"]: {**t, "flagged": max(t["flagged"], merged.get(t["uid"], {}).get("flagged", 0))} for t in r["tx"]})
-    tag = lambda t: {**t, "from_region": region_of(t["src"]), "to_region": region_of(t["dst"]),
-                     "from_place": place_of(t["src"]), "to_place": place_of(t["dst"])}
-    every = sorted((tag(t) for t in merged.values()), key=lambda t: -t["ts"])
-    alerts = sorted((a for r in chosen for a in recent.get(r, {}).get("alerts", [])), key=lambda a: -a["ts"])[:60]
-    flagged = {u for r in chosen if r in stats for u in stats[r]["flagged"]}
-    fraud = {u for r in chosen if r in stats for u in stats[r]["fraud"]}
-    false = {u for r in chosen if r in stats for u in stats[r]["false"]}
-    places = Counter()
-    for r in chosen:
-        places.update(stats.get(r, {}).get("places", {}))
-    lat = [stats[r]["latency"] for r in chosen if r in stats and stats[r]["latency"]]
-    return {"district": DISTRICT, "single": SINGLE, "places": places.most_common(), "sent": sum(places.values()),
-            "source": C.source if time.time() - C.source_seen < 60 else None, "signals": SIGNALS, "blocked": C.blocked,
-            "regions": [{"id": r, "name": n, "x": x, "y": y, "online": r in stats, "queued": len(C.outbox[r]),
-                         "tx": stats.get(r, {}).get("tx", 0), "suspected": len(stats.get(r, {}).get("flagged", []))}
-                        for r, (n, x, y) in REGIONS.items()],
-            "stats": {"total": stats.get(region, {}).get("tx", 0) if region else sum(s["owned"] for s in stats.values()),
-                      "flagged": len(flagged), "fraud": len(fraud), "false_alarms": len(false),
+def state(scope: str = ""):
+    scope, today = pick(scope), day_of(time.time())
+    stats, recent = C.gather("stats", today, scope), C.gather("recent", scope, 60)
+    mine = [r for r in servers_for(scope) if r in stats]
+
+    def merge(key, states):
+        found = {}
+        for r in states:
+            for t in recent.get(r, {}).get(key, []):
+                found[t["uid"]] = {**t, "flagged": max(t["flagged"], found.get(t["uid"], {}).get("flagged", 0))}
+        return [{**t, "from_con": t["sc"], "to_con": t["dc"], "from_place": place_of(t["src"]), "to_place": place_of(t["dst"])}
+                for t in sorted(found.values(), key=lambda t: -t["ts"])]
+
+    alerts = sorted((a for r in mine for a in recent.get(r, {}).get("alerts", [])), key=lambda a: -a["ts"])[:60]
+    union = lambda key: {u for r in mine for u in stats[r][key]}
+    places, boxes, suspected = Counter(), Counter(), Counter()
+    for r in stats:
+        boxes.update(stats[r]["boxes"])
+        suspected.update(stats[r]["suspected"])
+    for r in mine:
+        places.update(stats[r]["places"])
+    lat = [stats[r]["latency"] for r in mine if stats[r]["latency"]]
+
+    def box(key):
+        server = servers_for(key)[0]
+        return {"id": key, "name": name_of(key), "online": server in stats, "queued": len(C.outbox[server]),
+                "tx": boxes.get(key, 0), "suspected": suspected.get(key, 0)}
+
+    return {"single": SINGLE, "signals": SIGNALS, "blocked": C.blocked, "places": places.most_common(),
+            "sent": sum(stats[r]["sent"] for r in mine), "scope": scope, "name": name_of(scope),
+            "source": C.source if time.time() - C.source_seen < 60 else None,
+            "boxes": [box(k) for k in children(scope)],
+            "servers": [{"id": r, "name": n, "online": r in stats, "queued": len(C.outbox[r])} for r, n in STATES.items()],
+            "stats": {"total": sum(stats[r]["total"] for r in mine), "flagged": len(union("flagged")),
+                      "fraud": len(union("fraud")), "false_alarms": len(union("false")),
                       "latency": round(sum(lat) / len(lat), 2) if lat else 0},
-            "tx": [t for t in every if not region or region in (t["from_region"], t["to_region"])][:60],
-            "flow": every[:25], "alerts": alerts}
+            "tx": merge("tx", mine)[:60], "flow": merge("flow", list(recent))[:25],
+            "alerts": [label(a) for a in alerts]}
 
 
 @app.get("/api/search")
 def search(q: str = ""):
-    q = q.strip().lower()
+    q = q.strip().lower()[:40]
     if not q:
-        return {"regions": [], "accounts": []}
-    whole = q in DISTRICT.lower()
-    return {"district": DISTRICT if whole else None,
-            "regions": [{"id": r, "name": v[0]} for r, v in REGIONS.items() if whole or q in v[0].lower()],
-            "accounts": [a for rows in C.gather("search", q).values() for a in rows][:8]}
+        return {"areas": [], "accounts": []}
+    areas = [{"id": k, "name": n, "kind": "State"} for k, n in STATES.items() if q in n.lower()]
+    for k, (n, s) in DISTRICTS.items():
+        if q in n.lower():
+            areas.append({"id": k, "name": n, "kind": f"District · {STATES[s]}"})
+            areas += [{"id": c, "name": name_of(c), "kind": "Constituency", "sub": True} for c in children(k)]
+    seen = {a["id"] for a in areas}
+    areas += [{"id": k, "name": n, "kind": f"Constituency · {DISTRICTS[d][0]}"}
+              for k, (n, d) in CONS.items() if q in n.lower() and k not in seen]
+    return {"areas": areas[:25], "accounts": [a for rows in C.gather("search", q).values() for a in rows][:8]}
 
 
 @app.get("/api/account/{acc}")
 def account(acc: str):
-    home = region_of(acc.upper())
-    if is_outside(acc.upper()):
-        return {"id": acc.upper(), "outside": place_of(acc.upper())}
-    if not home:
+    acc = acc.upper()
+    if is_outside(acc):
+        return {"id": acc, "outside": place_of(acc)}
+    if acc == "ATM":
         raise HTTPException(404, "ATM is not a customer account")
-    got = C.gather("account", acc.upper(), only=home)
-    if home not in got:
-        raise HTTPException(404 if C.nodes[home].ready() else 503,
-                            "Account not found" if C.nodes[home].ready() else f"{REGIONS[home][0]} server is offline")
-    return {**got[home], "region_name": REGIONS[home][0], "signals": SIGNALS}
+    home = state_of(region_of(acc))
+    got = C.gather("account", acc, only=home)
+    if got.get(home) is None:
+        if C.nodes[home].ready():
+            raise HTTPException(404, "Account not found")
+        raise HTTPException(503, f"{STATES[home]} server is offline")
+    return {**got[home], "alerts": [label(a) for a in got[home]["alerts"]], "signals": SIGNALS}
 
 
 @app.post("/api/account/{acc}/hold")
@@ -131,24 +178,25 @@ def hold(acc: str, on: bool = True):
     try:
         C.set_hold(acc.upper(), on)
     except (OSError, KeyError):
-        raise HTTPException(503, "Region server is offline")
+        raise HTTPException(503, "Server is offline or account unknown")
     return {"held": on}
 
 
-@app.post("/api/nodes/{region}/{action}")
-def node_power(region: str, action: str):
-    if region not in REGIONS or action not in ("start", "stop"):
+@app.post("/api/nodes/{server}/{action}")
+def node_power(server: str, action: str):
+    if server not in STATES or action not in ("start", "stop"):
         raise HTTPException(404)
-    getattr(C.nodes[region], action)()
+    getattr(C.nodes[server], action)()
     return {"ok": True}
 
 
 @app.post("/api/transactions")
-def add_transaction(p: Payment, x_api_key: str = Header(default="")):
-    """A bank system pushes each payment here. Set CHAKRAVYUH_KEY to require a key."""
-    if os.getenv("CHAKRAVYUH_KEY") and x_api_key != os.environ["CHAKRAVYUH_KEY"]:
-        raise HTTPException(401, "Wrong API key")
-    return C.payment(p.sender.upper(), p.receiver.upper(), p.amount, p.new_account, p.source.strip())
+def add_transaction(p: Payment):
+    """A bank system pushes each payment here."""
+    src, dst = p.sender.upper(), p.receiver.upper()
+    if all(a == "ATM" or is_outside(a) for a in (src, dst)):
+        raise HTTPException(400, "Neither account belongs to this network")
+    return C.payment(src, dst, p.amount, p.new_account, p.source.strip())
 
 
 @app.post("/api/upload")
@@ -165,43 +213,44 @@ async def check_file(request: Request, name: str = "payments.xlsx"):
         raise HTTPException(400, str(err))
 
 
-def build_report(day, region):
-    day, region = day or day_of(time.time()), pick(region)
-    parts = C.gather("report", day, only=region)
-    alerts = sorted((a for p in parts.values() for a in p["alerts"]), key=lambda a: -a["ts"])
+def build_report(day, scope):
+    day, scope = day or day_of(time.time()), pick(scope)
+    parts = C.gather("report", day, scope)
+    parts = [parts[r] for r in servers_for(scope) if r in parts]
+    alerts = sorted((a for p in parts for a in p["alerts"]), key=lambda a: -a["ts"])
     flagged = {a["uid"]: a for a in alerts}
-    real = {a["uid"] for a in alerts if a["truth"]}
+    real = {a["uid"] for a in alerts if a["truth"] == 1}
     wrong = {a["uid"] for a in alerts if a["truth"] == 0}
     hourly = [[0, 0] for _ in range(24)]
     for uid, a in flagged.items():
         hourly[time.gmtime(a["ts"] + 19800).tm_hour][0 if uid in real else 1] += 1
     days = {}
-    for p in parts.values():
+    for p in parts:
         for d in p["days"]:
             x = days.setdefault(d["day"], {"total": 0, "flagged": set(), "fraud": set()})
             x["total"] += d["total"]
             x["flagged"].update(d["flagged"])
             x["fraud"].update(d["fraud"])
-    return {"day": day, "total": sum(p["total"] for p in parts.values()), "flagged": len(flagged), "fraud": len(real),
+    return {"day": day, "total": sum(p["total"] for p in parts), "flagged": len(flagged), "fraud": len(real),
             "false_alarms": len(wrong), "confirmed": sum(a["verdict"] == "fraud" for a in alerts),
             "cleared": sum(a["verdict"] == "false" for a in alerts),
             "by_signal": {s: sum(s in a["signals"] for a in alerts) for s in SIGNALS}, "hourly": hourly,
             "days": [{"day": k, "flagged": len(v["flagged"]), "fraud": len(v["fraud"])} for k, v in sorted(days.items())][-7:],
-            "alerts": alerts, "signals": SIGNALS}
+            "alerts": [label(a) for a in alerts], "signals": SIGNALS}
 
 
 @app.get("/api/report")
-def report(day: str = "", region: str = ""):
-    return build_report(day, region)
+def report(day: str = "", scope: str = ""):
+    return build_report(day, scope)
 
 
 @app.get("/api/report.csv")
-def report_csv(day: str = "", region: str = ""):
+def report_csv(day: str = "", scope: str = ""):
     out = io.StringIO()
     w = csv.writer(out)
-    w.writerow(["alert_id", "region", "time_ist", "flagged_account", "from", "to", "amount", "patterns", "severity", "ai_score", "analyst_verdict", "simulation_answer"])
-    for a in build_report(day, region)["alerts"]:
-        w.writerow([a["id"], a["region"], time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(a["ts"] + 19800)), a["account"], a["src"],
+    w.writerow(["alert_id", "place", "time_ist", "flagged_account", "from", "to", "amount", "patterns", "severity", "ai_score", "analyst_verdict", "simulation_answer"])
+    for a in build_report(day, scope)["alerts"]:
+        w.writerow([a["id"], a["place"], time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(a["ts"] + 19800)), a["account"], a["src"],
                     a["dst"], a["amount"], "|".join(a["signals"]), a["severity"], a["score"], a["verdict"] or "pending",
                     {1: "fraud", 0: "genuine"}.get(a["truth"], "unknown")])
     return Response(out.getvalue(), media_type="text/csv",
@@ -210,8 +259,8 @@ def report_csv(day: str = "", region: str = ""):
 
 @app.get("/api/alerts/{gid}/graph")
 def alert_graph(gid: str):
-    region, number = split_alert_id(gid)
-    a = C.gather("alert", number, only=region).get(region)
+    state, number = split_alert_id(gid)
+    a = C.gather("alert", number, only=state).get(state)
     if not a:
         raise HTTPException(404, "Alert not available")
     txs = {t["uid"]: t for rows in C.gather("around", a["ts"]).values() for t in rows}
@@ -226,11 +275,11 @@ def alert_graph(gid: str):
 
 @app.post("/api/alerts/{gid}/verdict")
 def set_verdict(gid: str, v: Verdict):
-    region, number = split_alert_id(gid)
+    state, number = split_alert_id(gid)
     try:
-        C.nodes[region].call("verdict", number, v.verdict)
+        C.nodes[state].call("verdict", number, v.verdict)
     except OSError:
-        raise HTTPException(503, "Region server is offline")
+        raise HTTPException(503, "State server is offline")
     return {"ok": True}
 
 

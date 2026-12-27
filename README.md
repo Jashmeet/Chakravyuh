@@ -1,7 +1,7 @@
 # 🌀 Chakravyuh
 **Break the money maze.** Team CodeCraft · Dunesday, Track 2 (Arrakis Pulse: fraud detection)
 
-Live detection of suspicious payments for a district bank network.
+Live detection of suspicious payments for a Delhi NCR bank network.
 
 > ⚠️ This is a **simulation**. All customers, accounts and payments are synthetic. It is not connected to RBI, UPI or any bank.
 
@@ -34,10 +34,11 @@ Suspected does **not** mean proven fraud. A person must review it (Confirm fraud
 
 ## Features
 - Live list of all payments (left) and suspected ones with reasons (right)
-- Seven region servers for Meerut district, each with its own database and model
-- Stop a region server: the others keep working, its payments queue and are processed when it returns
-- Payments to and from the rest of India and abroad, with a per-region destination dropdown
-- Search by district, constituency, account ID or name; account profile, history and hold
+- Delhi NCR: 37 districts and 182 assembly constituencies, browsed as state → district → constituency
+- One server per state (Delhi, Uttar Pradesh, Haryana, Rajasthan), each with its own database and model
+- Stop a state server: the others keep working, its payments queue and are processed when it returns
+- Payments to and from the rest of India and abroad, with a per-area destination dropdown
+- Search by state, district, constituency, account ID or name; account profile, history and hold
 - Excel/CSV upload check, simulated regulator inbox, daily report with CSV and PDF export
 - Shows the name of a connected bank server
 
@@ -47,11 +48,11 @@ Needs Python 3.10 or newer.
 python -m pip install -r requirements.txt
 python -m uvicorn app.main:app
 ```
-Open http://127.0.0.1:8000 (do not use `--reload`). The region servers use ports 8101-8107.
-Data is stored in `data_v3/`; delete it to start fresh. The seven-day history on first run is simulated.
-On a small free host set `CHAKRAVYUH_SINGLE=1` (server stop is then only simulated).
+Open http://127.0.0.1:8000 (do not use `--reload`). The state servers use ports 8101-8104.
+Data is stored in `data_ncr/`; delete it to start fresh. The seven-day history on first run is simulated.
+On a small free host set `CHAKRAVYUH_SINGLE=1` and `CHAKRAVYUH_PASSWORD` (server stop is then only simulated).
 
-Tests: `python -m pip install pytest` then `python -m pytest`
+Tests: `python -m pip install pytest httpx` then `python -m pytest`
 
 ## Connecting a bank server
 The bank's system sends each payment to `POST /api/transactions`:
@@ -59,19 +60,31 @@ The bank's system sends each payment to `POST /api/transactions`:
 {"sender": "U1005", "receiver": "NEW99", "amount": 90000, "new_account": true, "source": "Demo Cooperative Bank Server"}
 ```
 To try it: `python bank_feed.py "Demo Cooperative Bank Server"`. The simulator pauses while a source is sending.
-Set `CHAKRAVYUH_KEY` on both sides to require an API key.
+Payments from another computer are accepted only with a key: set `CHAKRAVYUH_KEY` on both sides.
 
 ## Check a payment sheet
 **Check Excel** tab. Columns: Time, From Account, To Account, Amount. Optional: From/To Age Days and
 From/To Inactive Days (without them the new/dormant pattern cannot be detected).
 
+## Security
+- By default only this computer can open the site
+- To allow others (same Wi-Fi or a host like Render) set `CHAKRAVYUH_PASSWORD`; the browser then asks to sign in
+- Requests coming from other websites are blocked; state servers accept only the central server's secret token
+- Upload size and unpacked size are limited
+- Still missing for real use: HTTPS, individual user accounts and roles, rate limiting, encrypted database
+
+## Geography note
+District grouping follows the NCR district list, using the older Alwar and Bharatpur boundaries. Placement of
+some Delhi seats in the 13 new districts is approximate. Verify against official records before real use.
+
 ## Project files
 | File | What it does |
 |---|---|
 | `app/live.py` | the four patterns, model training, traffic simulator |
-| `app/node.py` | one region server |
+| `app/node.py` | one state server |
 | `app/cluster.py` | switch, routing, queueing, server control |
-| `app/regions.py` | constituencies and synthetic customers |
+| `app/regions.py` | NCR geography and synthetic customers |
+| `app/security.py` | who may access the site |
 | `app/upload.py` | Excel/CSV check |
 | `app/main.py` | API |
 | `static/` | interface (HTML, CSS, JavaScript) |

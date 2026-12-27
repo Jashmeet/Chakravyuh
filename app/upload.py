@@ -1,6 +1,7 @@
 """Checks an uploaded Excel/CSV sheet of payments for the four fraud patterns."""
 import csv
 import io
+import zipfile
 from datetime import datetime, time as clock
 
 from .live import Detector
@@ -22,6 +23,8 @@ def _table(data, name):
         if name.lower().endswith(".csv"):
             return list(csv.reader(io.StringIO(data.decode("utf-8-sig"))))
         from openpyxl import load_workbook
+        if sum(f.file_size for f in zipfile.ZipFile(io.BytesIO(data)).infolist()) > 50_000_000:
+            raise ValueError  # a small file that unpacks into a huge one
         sheet = load_workbook(io.BytesIO(data), read_only=True, data_only=True).worksheets[0]
         return [list(r) for r in sheet.iter_rows(values_only=True, max_row=5002)]
     except Exception:
